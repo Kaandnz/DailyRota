@@ -28,7 +28,7 @@ function readStoredState(): State {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
-  } catch (_e) {}
+  } catch {}
   return demoState();
 }
 
@@ -36,7 +36,7 @@ function writeStoredState(state: State) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (_e) {}
+  } catch {}
 }
 
 export interface Pending {
@@ -46,7 +46,6 @@ export interface Pending {
   version: number;
   source: 'manual' | 'assistant';
 }
-
 export function useRota() {
   const [state, setState] = useState<State>(emptyState);
   const [loading, setLoading] = useState(true);
@@ -60,11 +59,9 @@ export function useRota() {
   const [lastCommand, setLastCommand] = useState('');
   const gate = useRef(false);
   const stateRef = useRef(state);
-
   useLayoutEffect(() => {
     stateRef.current = state;
   }, [state]);
-
   const refresh = useCallback(async () => {
     try {
       const r = await fetch('/api/state');
@@ -86,7 +83,7 @@ export function useRota() {
       setError('');
       setAuth(false);
       writeStoredState(data.state);
-    } catch (_e) {
+    } catch {
       const local = readStoredState();
       setState(local);
       setUser({ name: 'Misafir Kullanıcı', email: '' });
@@ -96,14 +93,12 @@ export function useRota() {
       setLoading(false);
     }
   }, []);
-
   useEffect(() => {
     queueMicrotask(() => void refresh());
     const handle = () => void refresh();
     window.addEventListener('online', handle);
     return () => window.removeEventListener('online', handle);
   }, [refresh]);
-
   const run = useCallback(
     async (
       payload: Record<string, unknown>,
@@ -217,7 +212,6 @@ export function useRota() {
     },
     [refresh],
   );
-
   const act = useCallback(
     async (
       operations: Operation[],
@@ -239,7 +233,6 @@ export function useRota() {
     },
     [run],
   );
-
   const confirm = useCallback(async () => {
     if (!pending) return;
     const ok = await run(
@@ -255,7 +248,6 @@ export function useRota() {
     if (ok && pending.source === 'assistant')
       setReply('İşlem tamamlandı. ' + pending.title);
   }, [pending, run]);
-
   const say = useCallback((text: string) => {
     if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
       return;
@@ -265,7 +257,6 @@ export function useRota() {
     u.rate = 1;
     window.speechSynthesis.speak(u);
   }, []);
-
   const ask = useCallback(
     async (text: string) => {
       if (!text.trim() || gate.current) return;
@@ -329,7 +320,7 @@ export function useRota() {
               throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
             }
             plan = data.plan;
-          } catch (_err) {
+          } catch {
             plan = parseCommand(text, stateRef.current, context);
           }
         }
@@ -359,7 +350,6 @@ export function useRota() {
     },
     [act, context, pending, confirm, run, refresh, say],
   );
-
   return {
     state,
     loading,

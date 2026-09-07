@@ -41,10 +41,13 @@ Henüz tamamlanmış özellik yok. Tarayıcı ses tanımasının ağ/cihaz deste
 kapalı uygulamaya zamanlanmış bildirim için sunucu push altyapısı gerekip gerekmediği
 uygulama aşamasında açıkça belgelenecek. Ücretli servis zorunlu olmayacak.
 
+## Ara güncelleme — 21:40
 ## Ara güncelleme — 21:52
 +- Firebase Hosting statik dağıtım uyumluluğu eklendi (`next.config.ts` export modu, `firebase.json` dist/client yönlendirmesi).
 +- `public/index.html` varsayılan karşılama şablonu temizlendi; prerender edilmiş statik React uygulaması bağlandı.
 +- `use-rota.ts` içerisine sunucusuz / statik ortamlarda (`localStorage`) veri kalıcılığı ve yerel asistan komut çözümleme desteği eklendi.
++- 84/84 test ve tip kontrolü başarıyla geçti, üretim derlemesi alındı.
++- Firebase Hosting dağıtımına ve GitHub push işlemine hazır hale getirildi.
 +- Build ve sözdizimi hataları tamamen giderildi; 84/84 test ve tip kontrolü geçti.
 +- Canlı dağıtım tamamlandı: https://dailyrota.web.app başarıyla yayında doğrulandı.
 +- Düzeltilmiş kodlar GitHub (origin/main) reposuna pushlandı.
