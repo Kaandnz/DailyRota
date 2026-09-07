@@ -41,13 +41,6 @@ Henüz tamamlanmış özellik yok. Tarayıcı ses tanımasının ağ/cihaz deste
 kapalı uygulamaya zamanlanmış bildirim için sunucu push altyapısı gerekip gerekmediği
 uygulama aşamasında açıkça belgelenecek. Ücretli servis zorunlu olmayacak.
 
-## Ara güncelleme — 20:20
-+- İlk ana ekran hazır ve yerel önizleme HTTP 200 ile açıldı.
-+- Şema, kullanıcı izolasyonu, sürüm kontrollü atomik D1 kayıtları, geri alma ve ödeme motoru yazıldı.
-+- Türkçe komut yorumlayıcısı, Ollama adaptörü, tarayıcı ses / Whisper adaptörü yazıldı.
-+- Formlar ve merkezi istemci veri katmanı yazıldı; kapsamlı ekranlara bağlanması sürüyor.
-+- Yerel geliştirme sunucusu localhost:3000 adresinde çalışıyor.
-+- Henüz üretim derlemesi veya davranış testleri tamamlanmadı. Yayın yapılmadı.
 ## Ara güncelleme — 21:40
 +- Firebase Hosting statik dağıtım uyumluluğu eklendi (`next.config.ts` export modu, `firebase.json` dist/client yönlendirmesi).
 +- `public/index.html` varsayılan karşılama şablonu temizlendi; prerender edilmiş statik React uygulaması bağlandı.

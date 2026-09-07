@@ -13,7 +13,6 @@ import {
   type Context,
   type Plan,
 } from '@/lib/core/types';
-import { needsConfirmation } from '@/lib/core/engine';
 import { applyOperations, undo, needsConfirmation } from '@/lib/core/engine';
 import { demoState } from '@/lib/core/demo';
 import { validateImport } from '@/lib/core/validation';
@@ -29,7 +28,7 @@ function readStoredState(): State {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
-  } catch {}
+  } catch (_e) {}
   return demoState();
 }
 
@@ -37,7 +36,7 @@ function writeStoredState(state: State) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {}
+  } catch (_e) {}
 }
 
 export interface Pending {
@@ -47,6 +46,7 @@ export interface Pending {
   version: number;
   source: 'manual' | 'assistant';
 }
+
 export function useRota() {
   const [state, setState] = useState<State>(emptyState);
   const [loading, setLoading] = useState(true);
@@ -60,9 +60,11 @@ export function useRota() {
   const [lastCommand, setLastCommand] = useState('');
   const gate = useRef(false);
   const stateRef = useRef(state);
+
   useLayoutEffect(() => {
     stateRef.current = state;
   }, [state]);
+
   const refresh = useCallback(async () => {
     try {
       const r = await fetch('/api/state');
@@ -83,10 +85,8 @@ export function useRota() {
       setUser(data.user);
       setError('');
       setAuth(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Bağlantı kurulamadı.');
       writeStoredState(data.state);
-    } catch {
+    } catch (_e) {
       const local = readStoredState();
       setState(local);
       setUser({ name: 'Misafir Kullanıcı', email: '' });
@@ -96,12 +96,14 @@ export function useRota() {
       setLoading(false);
     }
   }, []);
+
   useEffect(() => {
     queueMicrotask(() => void refresh());
     const handle = () => void refresh();
     window.addEventListener('online', handle);
     return () => window.removeEventListener('online', handle);
   }, [refresh]);
+
   const run = useCallback(
     async (
       payload: Record<string, unknown>,
@@ -111,21 +113,6 @@ export function useRota() {
       gate.current = true;
       setBusy(true);
       try {
-        const r = await fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, version }),
-        });
-        const data = (await r.json()) as {
-          state: State;
-          user: { name: string; email: string };
-          error?: string;
-          plan: Plan;
-          version: number;
-        };
-        if (!r.ok) {
-          if (r.status === 409) await refresh();
-          throw new Error(data.error || 'İşlem kaydedilemedi.');
         let appliedState: State | null = null;
         try {
           const r = await fetch('/api/action', {
@@ -158,7 +145,6 @@ export function useRota() {
             throw netErr;
           }
         }
-        setState(data.state);
 
         if (!appliedState) {
           const current = stateRef.current;
@@ -196,12 +182,10 @@ export function useRota() {
         writeStoredState(appliedState);
         setError('');
         setPending(null);
-        const newest = data.state.history?.find(
         const newest = appliedState.history?.find(
           (h: { undone?: boolean }) => !h.undone,
         );
         if (newest?.patches?.length) {
-          const item = data.state.items.find(
           const item = appliedState.items.find(
             (i: { id: string }) => i.id === newest.patches[0].id,
           );
@@ -233,6 +217,7 @@ export function useRota() {
     },
     [refresh],
   );
+
   const act = useCallback(
     async (
       operations: Operation[],
@@ -254,6 +239,7 @@ export function useRota() {
     },
     [run],
   );
+
   const confirm = useCallback(async () => {
     if (!pending) return;
     const ok = await run(
@@ -269,6 +255,7 @@ export function useRota() {
     if (ok && pending.source === 'assistant')
       setReply('İşlem tamamlandı. ' + pending.title);
   }, [pending, run]);
+
   const say = useCallback((text: string) => {
     if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
       return;
@@ -278,6 +265,7 @@ export function useRota() {
     u.rate = 1;
     window.speechSynthesis.speak(u);
   }, []);
+
   const ask = useCallback(
     async (text: string) => {
       if (!text.trim() || gate.current) return;
@@ -320,22 +308,6 @@ export function useRota() {
             context,
           );
         } else {
-          const r = await fetch('/api/assistant', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text, context }),
-          });
-          const data = (await r.json()) as {
-            state: State;
-            user: { name: string; email: string };
-            error?: string;
-            plan: Plan;
-            version: number;
-          };
-          if (!r.ok) throw new Error(data.error || 'Asistan yanıt veremedi.');
-          if (data.version !== stateRef.current.version) {
-            await refresh();
-            throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
           try {
             const r = await fetch('/api/assistant', {
               method: 'POST',
@@ -357,10 +329,9 @@ export function useRota() {
               throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
             }
             plan = data.plan;
-          } catch {
+          } catch (_err) {
             plan = parseCommand(text, stateRef.current, context);
           }
-          plan = data.plan;
         }
         setContext(plan.context);
         setReply(plan.reply);
@@ -388,6 +359,7 @@ export function useRota() {
     },
     [act, context, pending, confirm, run, refresh, say],
   );
+
   return {
     state,
     loading,
