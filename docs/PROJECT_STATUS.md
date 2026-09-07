@@ -48,3 +48,9 @@ uygulama aşamasında açıkça belgelenecek. Ücretli servis zorunlu olmayacak.
 +- Formlar ve merkezi istemci veri katmanı yazıldı; kapsamlı ekranlara bağlanması sürüyor.
 +- Yerel geliştirme sunucusu localhost:3000 adresinde çalışıyor.
 +- Henüz üretim derlemesi veya davranış testleri tamamlanmadı. Yayın yapılmadı.
+## Ara güncelleme — 21:40
++- Firebase Hosting statik dağıtım uyumluluğu eklendi (`next.config.ts` export modu, `firebase.json` dist/client yönlendirmesi).
++- `public/index.html` varsayılan karşılama şablonu temizlendi; prerender edilmiş statik React uygulaması bağlandı.
++- `use-rota.ts` içerisine sunucusuz / statik ortamlarda (`localStorage`) veri kalıcılığı ve yerel asistan komut çözümleme desteği eklendi.
++- 84/84 test ve tip kontrolü başarıyla geçti, üretim derlemesi alındı.
++- Firebase Hosting dağıtımına ve GitHub push işlemine hazır hale getirildi.

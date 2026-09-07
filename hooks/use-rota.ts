@@ -14,9 +14,32 @@ import {
   type Plan,
 } from '@/lib/core/types';
 import { needsConfirmation } from '@/lib/core/engine';
+import { applyOperations, undo, needsConfirmation } from '@/lib/core/engine';
+import { demoState } from '@/lib/core/demo';
+import { validateImport } from '@/lib/core/validation';
+import { parseCommand } from '@/lib/assistant/parser';
 import { normalize } from '@/lib/core/date';
 import { OllamaProvider } from '@/lib/assistant/providers';
 import { toast } from '@/components/ui/toast';
+
+const STORAGE_KEY = 'dailyrota_local_state';
+
+function readStoredState(): State {
+  if (typeof window === 'undefined') return emptyState();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return demoState();
+}
+
+function writeStoredState(state: State) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}
+
 export interface Pending {
   title: string;
   operations?: Operation[];
@@ -43,6 +66,8 @@ export function useRota() {
   const refresh = useCallback(async () => {
     try {
       const r = await fetch('/api/state');
+      const ct = r.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) throw new Error('NO_API');
       const data = (await r.json()) as {
         state: State;
         user: { name: string; email: string };
@@ -60,6 +85,13 @@ export function useRota() {
       setAuth(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Bağlantı kurulamadı.');
+      writeStoredState(data.state);
+    } catch {
+      const local = readStoredState();
+      setState(local);
+      setUser({ name: 'Misafir Kullanıcı', email: '' });
+      setError('');
+      setAuth(false);
     } finally {
       setLoading(false);
     }
@@ -94,15 +126,83 @@ export function useRota() {
         if (!r.ok) {
           if (r.status === 409) await refresh();
           throw new Error(data.error || 'İşlem kaydedilemedi.');
+        let appliedState: State | null = null;
+        try {
+          const r = await fetch('/api/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...payload, version }),
+          });
+          const ct = r.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const data = (await r.json()) as {
+              state: State;
+              user: { name: string; email: string };
+              error?: string;
+              plan: Plan;
+              version: number;
+            };
+            if (!r.ok) {
+              if (r.status === 409) await refresh();
+              throw new Error(data.error || 'İşlem kaydedilemedi.');
+            }
+            appliedState = data.state;
+          }
+        } catch (netErr) {
+          if (
+            netErr instanceof Error &&
+            !netErr.message.includes('fetch') &&
+            netErr.message !== 'NO_API' &&
+            !netErr.message.includes('JSON')
+          ) {
+            throw netErr;
+          }
         }
         setState(data.state);
+
+        if (!appliedState) {
+          const current = stateRef.current;
+          if (payload.type === 'undo') {
+            appliedState = undo(current);
+          } else if (payload.type === 'demo') {
+            appliedState = demoState();
+            appliedState.version = current.version + 1;
+          } else if (payload.type === 'import') {
+            const imported = (payload as { state: State }).state;
+            validateImport(imported);
+            appliedState = {
+              ...emptyState(),
+              items: imported.items,
+              settings: imported.settings,
+              version: current.version + 1,
+              demo: false,
+            };
+          } else if (payload.type === 'reset') {
+            appliedState = { ...emptyState(), version: current.version + 1 };
+          } else {
+            const ops = (payload.operations as Operation[]) || [];
+            appliedState = applyOperations(
+              current,
+              ops,
+              payload.source === 'assistant' ? 'assistant' : 'manual',
+              typeof payload.summary === 'string'
+                ? payload.summary
+                : 'Kayıt güncellendi',
+            );
+          }
+        }
+
+        setState(appliedState);
+        writeStoredState(appliedState);
         setError('');
         setPending(null);
         const newest = data.state.history?.find(
+        const newest = appliedState.history?.find(
           (h: { undone?: boolean }) => !h.undone,
         );
         if (newest?.patches?.length) {
           const item = data.state.items.find(
+          const item = appliedState.items.find(
             (i: { id: string }) => i.id === newest.patches[0].id,
           );
           if (item)
@@ -236,6 +336,29 @@ export function useRota() {
           if (data.version !== stateRef.current.version) {
             await refresh();
             throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
+          try {
+            const r = await fetch('/api/assistant', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text, context }),
+            });
+            const ct = r.headers.get('content-type') || '';
+            if (!ct.includes('application/json')) throw new Error('NO_API');
+            const data = (await r.json()) as {
+              state: State;
+              user: { name: string; email: string };
+              error?: string;
+              plan: Plan;
+              version: number;
+            };
+            if (!r.ok) throw new Error(data.error || 'Asistan yanıt veremedi.');
+            if (data.version !== stateRef.current.version) {
+              await refresh();
+              throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
+            }
+            plan = data.plan;
+          } catch {
+            plan = parseCommand(text, stateRef.current, context);
           }
           plan = data.plan;
         }
