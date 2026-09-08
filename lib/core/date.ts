@@ -73,6 +73,7 @@ export function parseAmount(input: string): number | undefined {
     input.match(/(\d[\d.,]*)\s*(?:tl|lira|₺)/i) ||
     input.match(/₺\s*(\d[\d.,]*)/);
   if (!match) return undefined;
+  if (/[-−]\s*$/.test(input.slice(0, match.index))) return undefined;
   let n = match[1];
   if (n.includes(',')) n = n.replace(/\./g, '').replace(',', '.');
   else if (/^\d{1,3}(\.\d{3})+$/.test(n)) n = n.replace(/\./g, '');
@@ -92,7 +93,12 @@ export function parseDate(text: string, base = today()): string {
   const s = normalize(text);
   const iso = s.match(/\b\d{4}-\d{2}-\d{2}\b/);
   if (iso && validDate(iso[0])) return iso[0];
-  const explicit = s.match(/\b(\d{1,2})[./](\d{1,2})(?:[./](\d{4}))?\b/);
+  const withoutMoney = s
+    .replace(/[-−]?\d[\d.,]*\s*(?:tl|lira|₺)/g, '')
+    .replace(/₺\s*[-−]?\d[\d.,]*/g, '');
+  const explicit = withoutMoney.match(
+    /\b(\d{1,2})[./](\d{1,2})(?:[./](\d{4}))?\b/,
+  );
   if (explicit) {
     const d = `${explicit[3] || base.slice(0, 4)}-${explicit[2].padStart(2, '0')}-${explicit[1].padStart(2, '0')}`;
     if (validDate(d)) return d;
@@ -119,7 +125,7 @@ export function parseTime(text: string): string | undefined {
   const m =
     s.match(
       /(?:saat\s*|aksam\s*|sabah\s*|ogle[n]?\s*)(\d{1,2})(?:[.:](\d{2}))?/,
-    ) || s.match(/\b(\d{1,2})[.:](\d{2})\s*(?:'?(?:te|ta|e|a))?/);
+    ) || s.match(/\b(\d{1,2}):(\d{2})\s*(?:'?(?:te|ta|e|a))?/);
   if (!m) return undefined;
   let h = Number(m[1]);
   const min = Number(m[2] || 0);

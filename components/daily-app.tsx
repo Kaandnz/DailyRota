@@ -1,5 +1,4 @@
 'use client';
-/* oxlint-disable next/no-html-link-for-pages -- Sites sign-in must use a top-level anchor, not prefetched client navigation. */
 import { useState, useEffect, useRef } from 'react';
 import {
   House,
@@ -25,7 +24,6 @@ import {
   Target,
   ArrowRight,
   Square,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   Sidebar,
@@ -61,11 +59,12 @@ import { Dashboard } from './dashboard';
 import { FinanceView } from './finance-view';
 import { PlanView } from './plan-view';
 import { HouseView } from './house-view';
+import { AccountPanel } from './account-panel';
 import { ProfileView } from './profile-view';
 import { type Page, type ViewProps } from './view-shared';
 import { labels, type Operation } from '@/lib/core/types';
 import { needsConfirmation } from '@/lib/core/engine';
-import { today, money } from '@/lib/core/date';
+import { money } from '@/lib/core/date';
 const nav = [
   { id: 'home' as Page, label: 'Ana Sayfa', icon: LayoutGrid },
   { id: 'finance' as Page, label: 'Finans', icon: Wallet },
@@ -116,7 +115,7 @@ export default function DailyApp() {
 }
 function App() {
   const rota = useRota();
-  const { state, busy, loading, error, auth, pending, reply } = rota;
+  const { state, busy, loading, error, pending, reply } = rota;
   const [page, setPage] = useState<Page>('home');
   const [tab, setTab] = useState('overview');
   const [editor, setEditor] = useState<Editor>(null);
@@ -128,6 +127,7 @@ function App() {
     state.settings,
     (t) => void rota.ask(t),
     rota.setReply,
+    rota.user.id,
   );
   const navigate = (p: Page, t = defaults[p]) => {
     setPage(p);
@@ -193,6 +193,13 @@ function App() {
     const id = setInterval(check, 30000);
     return () => clearInterval(id);
   }, [state]);
+  useEffect(() => {
+    queueMicrotask(() => {
+      setEditor(null);
+      setDraft('');
+      setAssistantOpen(false);
+    });
+  }, [rota.user.id]);
   const views: ViewProps = {
     state,
     busy,
@@ -209,7 +216,7 @@ function App() {
     void rota.ask(text);
   };
   const save = async (ops: Operation[], summary: string) => {
-    if (needsConfirmation(ops)) {
+    if (needsConfirmation(ops, state)) {
       await rota.act(ops, summary);
       setEditor(null);
       return false;
@@ -224,7 +231,11 @@ function App() {
           ROTA ASİSTAN
         </span>
         <h2>
-          {voice.listening ? 'Seni dinliyorum…' : 'Bugün aklında ne var?'}
+          {voice.processing
+            ? 'Sesini metne çeviriyorum…'
+            : voice.listening
+              ? 'Seni dinliyorum…'
+              : 'Bugün aklında ne var?'}
         </h2>
         <p>
           {voice.listening
@@ -233,7 +244,7 @@ function App() {
         </p>
       </div>
       <button
-        disabled={busy || loading}
+        disabled={busy || loading || !!error || voice.processing}
         className={'voice-orb ' + (voice.listening ? 'listening' : '')}
         onClick={() => void voice.start()}
         aria-label={voice.listening ? 'Dinlemeyi durdur' : 'Sesli komut ver'}
@@ -247,11 +258,11 @@ function App() {
           onChange={(e) => setDraft(e.target.value)}
           aria-label="Asistana yaz"
           placeholder="Bir şey ekle, bir soru sor veya gününü planla…"
-          disabled={loading}
+          disabled={loading || !!error}
         />
         <button
           type="submit"
-          disabled={busy || !draft.trim() || loading}
+          disabled={busy || !draft.trim() || loading || !!error}
           aria-label="Komutu gönder"
         >
           {busy ? (
@@ -305,32 +316,6 @@ function App() {
       )}
     </div>
   );
-  if (auth)
-    return (
-      <main className="auth-page">
-        <a className="brand" href="/">
-          <span className="brand-mark">
-            <Compass size={27} />
-          </span>
-          rota.
-        </a>
-        <section className="panel">
-          <ShieldCheck size={38} />
-          <h1>Kişisel alanına hoş geldin.</h1>
-          <p>
-            Planların, finansın ve evin yalnızca sana özel. Devam etmek için
-            hesabına giriş yap.
-          </p>
-          <a
-            className="primary-button"
-            href="/signin-with-chatgpt?return_to=%2F"
-            target="_top"
-          >
-            ChatGPT ile giriş yap <ArrowRight size={17} />
-          </a>
-        </section>
-      </main>
-    );
   const name = state.settings.name || rota.user.name.split(' ')[0] || '';
   const initial = (name || 'Sen').charAt(0).toLocaleUpperCase('tr-TR');
   return (
@@ -405,7 +390,9 @@ function App() {
             <span className="avatar">{initial}</span>
             <div>
               <b>{name || 'Senin alanın'}</b>
-              <small>Kişisel hesap</small>
+              <small>
+                {rota.user.anonymous ? 'Misafir alanı' : 'Kişisel hesap'}
+              </small>
             </div>
             <ChevronRight size={16} />
           </button>
@@ -482,6 +469,21 @@ function App() {
               </button>
             </div>
           )}
+          {!loading && error && <AccountPanel rota={rota} />}
+          {!loading && !error && rota.user.anonymous && (
+            <div className="notice">
+              <p>
+                Misafir alanındasın. Başka cihazdan erişmek ve tarayıcı
+                temizlendiğinde kayıtlarını kaybetmemek için hesabını oluştur.
+              </p>
+              <button
+                className="text-button"
+                onClick={() => navigate('profile', 'settings')}
+              >
+                Hesabımı kaydet
+              </button>
+            </div>
+          )}
           {state.demo && (
             <div className="demo-banner">
               <span>
@@ -548,7 +550,11 @@ function App() {
               ) : (
                 <ProfileView
                   key={
-                    state.settings.aiProvider + '-' + state.settings.sttProvider
+                    rota.user.id +
+                    '-' +
+                    state.settings.aiProvider +
+                    '-' +
+                    state.settings.sttProvider
                   }
                   rota={rota}
                   tab={tab}
@@ -580,7 +586,7 @@ function App() {
       </div>
       <button
         className={'floating-mic ' + (voice.listening ? 'listening' : '')}
-        disabled={busy || loading || !!error}
+        disabled={busy || loading || !!error || voice.processing}
         aria-label="Rota sesli asistanını aç"
         onClick={() => {
           setAssistantOpen(true);
@@ -617,7 +623,7 @@ function App() {
         open={assistantOpen}
         onOpenChange={(open) => {
           setAssistantOpen(open);
-          if (!open) voice.stop();
+          if (!open) voice.cancel();
         }}
       >
         <DialogContent className="assistant-dialog">

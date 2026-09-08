@@ -7,7 +7,7 @@ import {
 } from './types';
 import { today, nextDate } from './date';
 import { validateItem, validateLinks, validateSettings } from './validation';
-export function needsConfirmation(ops: Operation[]): boolean {
+export function needsConfirmation(ops: Operation[], state?: State): boolean {
   return (
     ops.length > 1 ||
     ops.some(
@@ -18,9 +18,23 @@ export function needsConfirmation(ops: Operation[]): boolean {
         (o.type === 'create' &&
           (o.item.kind === 'transfer' || (o.item.amount ?? 0) >= 500000)) ||
         (o.type === 'update' &&
-          ['amount', 'balance', 'current', 'accountId', 'target'].some(
-            (k) => k in o.changes,
-          )),
+          ([
+            'amount',
+            'balance',
+            'current',
+            'accountId',
+            'toAccountId',
+            'target',
+            'referenceId',
+            'paidDates',
+            'paidCount',
+          ].some((k) => k in o.changes) ||
+            ('date' in o.changes &&
+              !!state?.items.some(
+                (i) =>
+                  i.id === o.id &&
+                  ['expense', 'income', 'transfer'].includes(i.kind),
+              )))),
     )
   );
 }
@@ -75,7 +89,11 @@ export function applyOperations(
           ].some((k) => Object.prototype.hasOwnProperty.call(op.changes, k))
         )
           throw new Error('Bu alan değiştirilemez.');
-        Object.assign(item, op.changes);
+        for (const [key, value] of Object.entries(op.changes)) {
+          if (value === null || value === undefined) {
+            delete (item as unknown as Record<string, unknown>)[key];
+          } else (item as unknown as Record<string, unknown>)[key] = value;
+        }
         validateItem(item);
         break;
       }
@@ -92,6 +110,10 @@ export function applyOperations(
         )
           throw new Error(
             'Bu kayda bağlı işlemler var. Önce bağlı kayıtları düzenle veya sil.',
+          );
+        if (item.referenceId && ['expense', 'income'].includes(item.kind))
+          throw new Error(
+            'Bu hareket bir ödeme kaydına bağlı. Ödeme işlemini geçmişten geri alabilirsin.',
           );
         state.items = state.items.filter((i) => i.id !== op.id);
         break;
@@ -128,6 +150,15 @@ export function applyOperations(
           break;
         }
         if (item.done) {
+          if (
+            state.items.some(
+              (i) =>
+                i.referenceId === item.id && ['task', 'event'].includes(i.kind),
+            )
+          )
+            throw new Error(
+              'Bu tekrardan sonraki görev oluşturuldu. Tekrarı çoğaltmadan düzeltmek için tamamlama işlemini geri al.',
+            );
           item.done = false;
           delete item.completedAt;
           break;
@@ -148,6 +179,7 @@ export function applyOperations(
           add({
             ...item,
             date: following,
+            referenceId: item.id,
             done: false,
             completedAt: undefined,
             anchorDay: item.anchorDay ?? Number(item.date.slice(-2)),

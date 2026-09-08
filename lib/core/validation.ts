@@ -7,6 +7,10 @@ const cash = (v: unknown) =>
   Number.isSafeInteger(v) &&
   v >= 0 &&
   v <= 100000000000;
+const timestamp = (v: unknown) =>
+  typeof v === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T/.test(v) &&
+  Number.isFinite(Date.parse(v));
 const allowedKeys = new Set([
   'id',
   'kind',
@@ -55,7 +59,8 @@ export function validateItem(value: unknown): asserts value is Item {
     !kinds.includes(r.kind) ||
     !safeString(r.title) ||
     !r.title.trim() ||
-    !safeString(r.createdAt, 40)
+    !safeString(r.createdAt, 40) ||
+    !timestamp(r.createdAt)
   )
     throw new Error('Kayıt başlığını ve türünü kontrol et.');
   for (const field of ['amount', 'price', 'target', 'current'] as const)
@@ -83,6 +88,19 @@ export function validateItem(value: unknown): asserts value is Item {
       Math.abs(r.balance) > 100000000000)
   )
     throw new Error('Hesap bakiyesi geçersiz.');
+  if (
+    [
+      'expense',
+      'income',
+      'transfer',
+      'bill',
+      'subscription',
+      'debt',
+      'budget',
+    ].includes(r.kind) &&
+    !validDate(r.date)
+  )
+    throw new Error('Bu kayıt için geçerli bir tarih gerekli.');
   for (const field of ['date', 'endDate'] as const)
     if (r[field] !== undefined && !validDate(r[field]))
       throw new Error('Geçerli bir tarih gir.');
@@ -100,6 +118,25 @@ export function validateItem(value: unknown): asserts value is Item {
     throw new Error('Tekrar aralığı geçersiz.');
   if (r.done !== undefined && typeof r.done !== 'boolean')
     throw new Error('Tamamlama değeri geçersiz.');
+  if (r.completedAt !== undefined && !timestamp(r.completedAt))
+    throw new Error('Tamamlanma zamanı geçersiz.');
+  if (
+    r.kind === 'stock' &&
+    r.status !== undefined &&
+    !['available', 'low', 'out'].includes(r.status)
+  )
+    throw new Error('Stok durumu geçersiz.');
+  if (
+    r.anchorDay !== undefined &&
+    (!Number.isInteger(r.anchorDay) || r.anchorDay < 1 || r.anchorDay > 31)
+  )
+    throw new Error('Tekrar günü 1–31 olmalı.');
+  if (
+    r.paidCount !== undefined &&
+    (!Number.isInteger(r.paidCount) ||
+      (r.installmentCount !== undefined && r.paidCount > r.installmentCount))
+  )
+    throw new Error('Ödenen taksit sayısı geçersiz.');
   for (const field of [
     'quantity',
     'mileage',
@@ -144,7 +181,8 @@ export function validateItem(value: unknown): asserts value is Item {
       r[field] !== undefined &&
       (!Array.isArray(r[field]) ||
         r[field]!.length > 5000 ||
-        r[field]!.some((d) => !validDate(d)))
+        r[field]!.some((d) => !validDate(d)) ||
+        new Set(r[field]).size !== r[field]!.length)
     )
       throw new Error('Geçmiş tarihleri geçersiz.');
   if (
@@ -225,4 +263,47 @@ export function validateImport(value: unknown): asserts value is State {
     );
   validateSettings(s.settings);
   validateLinks(s.items);
+}
+
+/** Backups intentionally omit history; server documents must validate it before rendering or undo. */
+export function validateStoredState(value: unknown): asserts value is State {
+  validateImport(value);
+  const s = value;
+  if (
+    !Number.isSafeInteger(s.version) ||
+    s.version < 0 ||
+    typeof s.demo !== 'boolean' ||
+    !Array.isArray(s.history) ||
+    s.history.length > 100
+  )
+    throw new Error('Kayıt geçmişi geçersiz.');
+  const ids = new Set<string>();
+  for (const h of s.history) {
+    if (
+      !h ||
+      !safeString(h.id, 100) ||
+      !h.id ||
+      ids.has(h.id) ||
+      !timestamp(h.at) ||
+      !['manual', 'assistant'].includes(h.source) ||
+      !safeString(h.summary, 400) ||
+      !Array.isArray(h.patches) ||
+      h.patches.length > 3000 ||
+      (h.undone !== undefined && typeof h.undone !== 'boolean')
+    )
+      throw new Error('İşlem geçmişi geçersiz.');
+    ids.add(h.id);
+    const patchIds = new Set<string>();
+    for (const p of h.patches) {
+      if (!p || !safeString(p.id, 100) || !p.id || patchIds.has(p.id))
+        throw new Error('Geri alma kaydı geçersiz.');
+      patchIds.add(p.id);
+      if (p.before !== null) {
+        validateItem(p.before);
+        if (p.before.id !== p.id)
+          throw new Error('Geri alma kimliği tutarsız.');
+      }
+    }
+    if (h.settingsBefore !== undefined) validateSettings(h.settingsBefore);
+  }
 }

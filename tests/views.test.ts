@@ -9,6 +9,8 @@ import { Dashboard } from '../components/dashboard';
 import { FinanceView } from '../components/finance-view';
 import { PlanView } from '../components/plan-view';
 import { HouseView } from '../components/house-view';
+import { ProfileView } from '../components/profile-view';
+import type { Rota } from '../hooks/use-rota';
 import { RecordForm } from '../components/record-form';
 const noop = () => {};
 function props(state = demoState()) {
@@ -82,3 +84,35 @@ for (const kind of kinds)
       ),
     );
   });
+
+for (const state of [demoState(), emptyState()])
+  for (const tab of ['settings', 'assistant', 'history', 'data'])
+    void test(`profile ${tab} renders ${state.demo ? 'demo' : 'empty'}`, () => {
+      const rota: Rota = {
+        state,
+        loading: false,
+        error: '',
+        busy: false,
+        pending: null,
+        setPending: noop,
+        reply: '',
+        setReply: noop,
+        user: { id: 'test', name: '', email: '', anonymous: true },
+        refresh: async () => {},
+        act: async () => true,
+        run: async () => true,
+        confirm: async () => {},
+        ask: async () => {},
+        lastCommand: '',
+        account: async () => true,
+        logout: async () => {},
+      };
+      const html = renderToString(
+        createElement(ProfileView, { rota, tab, onTab: noop }),
+      );
+      assert.doesNotMatch(html, /NaN/);
+      if (tab === 'settings') {
+        assert.match(html, /Hesap oluştur/);
+        assert.match(html, /Misafir erişimi/);
+      }
+    });

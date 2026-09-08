@@ -193,7 +193,7 @@ export function demoState() {
     status: 'receivable',
     date: addDays(day, 10),
   });
-  const car = put({
+  put({
     kind: 'vehicle',
     title: 'Arabam',
     mileage: 84200,

@@ -25,6 +25,7 @@ import {
   type Kind,
   type State,
   type Operation,
+  type ItemChanges,
 } from '@/lib/core/types';
 import { today } from '@/lib/core/date';
 export function Choice({
@@ -82,6 +83,7 @@ export function RecordForm({
     const source = {
       date: today(),
       quantity: 1,
+      reminder: 15,
       priority: 'normal',
       category:
         selected === 'account'
@@ -227,7 +229,8 @@ export function RecordForm({
         fields.add('unit');
       }
       if (kind === 'vehicle') fields.add('mileage');
-      if (kind === 'expense') fields.add('vehicleId');
+      if (['expense', 'task', 'event', 'bill'].includes(kind))
+        fields.add('vehicleId');
       if (kind === 'inventory') {
         fields.add('endDate');
         fields.add('url');
@@ -285,14 +288,32 @@ export function RecordForm({
         data.done = false;
         if (kind === 'habit') data.completedDates = [];
       }
-      const { kind: _, ...changes } = data;
+      const { kind: _, ...built } = data;
+      const changes: ItemChanges = built;
+      if (initial) {
+        for (const f of fields) {
+          if (values[f] === '' && initial[f as keyof Item] !== undefined)
+            (changes as Record<string, unknown>)[f] =
+              f === 'subtasks' ? [] : null;
+        }
+        for (const f of Object.keys(changes))
+          if (
+            JSON.stringify(changes[f as keyof Item]) ===
+            JSON.stringify(initial[f as keyof Item])
+          )
+            delete changes[f as keyof Item];
+        if (!Object.keys(changes).length) {
+          onClose();
+          return;
+        }
+      }
       const ok = await onSave(
         [
           initial
             ? { type: 'update', id: initial.id, changes }
             : { type: 'create', item: data },
         ],
-        `${data.title} ${initial ? 'güncellendi' : 'eklendi'}.`,
+        `${data.title} ${initial ? 'güncellenecek' : 'eklenecek'}.`,
       );
       if (ok) onClose();
     } catch (e) {
@@ -485,7 +506,7 @@ export function RecordForm({
                   min: 0,
                   step: 1,
                 })}
-              {kind === 'expense' &&
+              {['expense', 'task', 'event', 'bill'].includes(kind) &&
                 select('vehicleId', 'İlgili araç', [
                   { value: '', label: 'Araçla ilgili değil' },
                   ...state.items

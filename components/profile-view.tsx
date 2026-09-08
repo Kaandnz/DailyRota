@@ -1,19 +1,16 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Download,
   Upload,
   ShieldCheck,
-  Mic,
-  Volume2,
   Sparkles,
   History,
   RotateCcw,
   Trash2,
-  ExternalLink,
-  Bell,
-  UserRound,
 } from 'lucide-react';
+import { AccountPanel } from './account-panel';
+import { legacyState } from '@/lib/storage/firebase';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Panel, SectionTabs, Blank } from './view-shared';
@@ -34,6 +31,16 @@ export function ProfileView({
   onTab: (s: string) => void;
 }) {
   const { state, act, busy, setPending, user } = rota;
+  const [hasLegacy, setHasLegacy] = useState(false);
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        setHasLegacy(!!localStorage.getItem('dailyrota_local_state'));
+      } catch {
+        /* Storage disabled in this browser. */
+      }
+    });
+  }, []);
   const [settings, setSettings] = useState<Settings>(state.settings);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) =>
     setSettings((s) => ({ ...s, [key]: value }));
@@ -70,6 +77,7 @@ export function ProfileView({
     >
       {(id) => (
         <>
+          {id === 'settings' && <AccountPanel rota={rota} />}
           {(id === 'settings' || id === 'assistant') && (
             <form
               onSubmit={(e) => {
@@ -376,6 +384,57 @@ export function ProfileView({
           )}
           {id === 'data' && (
             <>
+              {hasLegacy && (
+                <Panel title="Eski tarayıcı kayıtların bulundu">
+                  <div className="settings-content">
+                    <p>
+                      Önceki sürümün bu tarayıcıda sakladığı kayıtlar korunuyor.
+                      İçe aktarma mevcut alanın yerine geçer; önce iki yedeği de
+                      indirebilirsin.
+                    </p>
+                    <div className="button-row">
+                      <button
+                        className="secondary-button"
+                        onClick={() => {
+                          const raw = localStorage.getItem(
+                            'dailyrota_local_state',
+                          );
+                          if (raw)
+                            download(raw, 'rota-eski-tarayici-yedek.json');
+                        }}
+                      >
+                        Eski yedeği indir
+                      </button>
+                      <button
+                        className="primary-button"
+                        disabled={busy}
+                        onClick={() => {
+                          try {
+                            const old = legacyState();
+                            if (old)
+                              setPending({
+                                title: `Mevcut ${state.items.length} kayıt, eski tarayıcı yedeğindeki ${old.items.length} kayıt ile değiştirilecek. Bu işlem geri alınamaz. Eski tarayıcı yedeği silinmeyecek.`,
+                                payload: { type: 'import', state: old },
+                                version: state.version,
+                                source: 'manual',
+                              });
+                          } catch (e) {
+                            toast.add({
+                              title:
+                                e instanceof Error
+                                  ? e.message
+                                  : 'Yedek okunamadı.',
+                              type: 'error',
+                            });
+                          }
+                        }}
+                      >
+                        Eski kayıtları içe aktar
+                      </button>
+                    </div>
+                  </div>
+                </Panel>
+              )}
               <Panel title="Verilerin senin">
                 <div className="settings-content">
                   <div className="data-action">

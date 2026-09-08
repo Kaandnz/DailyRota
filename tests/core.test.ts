@@ -15,7 +15,7 @@ import {
   addMonths,
 } from '../lib/core/date';
 import { parseCommand } from '../lib/assistant/parser';
-import { validateImport, validateItem } from '../lib/core/validation';
+import { validateImport } from '../lib/core/validation';
 import {
   finance,
   briefing,

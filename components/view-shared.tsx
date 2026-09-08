@@ -189,7 +189,7 @@ export function Row({
   props: ViewProps;
   compact?: boolean;
 }) {
-  const { state, act, edit, busy } = props;
+  const { act, edit, busy } = props;
   const task = ['task', 'event', 'shopping'].includes(item.kind);
   const payment = ['bill', 'subscription', 'debt'].includes(item.kind);
   const habit = item.kind === 'habit';

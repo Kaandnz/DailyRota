@@ -1,208 +1,223 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import type { Settings } from '@/lib/core/types';
-type Recognition = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult:
-    | ((e: {
-        results: { isFinal: boolean; 0: { transcript: string } }[];
-        resultIndex: number;
-      }) => void)
-    | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
+import {
+  recognize,
+  pcm16Wav,
+  sendWhisper,
+  type Recognition,
+} from '@/lib/voice/speech';
 export function useVoice(
   settings: Settings,
   onText: (text: string) => void,
   onError: (text: string) => void,
+  sessionKey = '',
 ) {
   const [listening, setListening] = useState(false);
+  const [processing, setProcessing] = useState(false);
   const [transcript, setTranscript] = useState('');
-  const recognizer = useRef<Recognition | null>(null);
-  const recorder = useRef<MediaRecorder | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mounted = useRef(true);
-  const input = useRef(onText);
+  const lifecycle = useRef({
+    generation: 0,
+    active: false,
+    processing: false,
+    stop: () => {},
+    cancel: () => {},
+  });
+  const callbacks = useRef({ onText, onError });
   useEffect(() => {
-    input.current = onText;
-  }, [onText]);
-  const errors = useRef(onError);
+    callbacks.current = { onText, onError };
+  }, [onText, onError]);
   useEffect(() => {
-    errors.current = onError;
-  }, [onError]);
-  const stop = () => {
-    recognizer.current?.stop();
-    if (recorder.current?.state === 'recording') recorder.current.stop();
-  };
+    const current = lifecycle.current;
+    queueMicrotask(() => {
+      setListening(false);
+      setProcessing(false);
+      setTranscript('');
+    });
+    return () => {
+      current.generation++;
+      current.cancel();
+      current.active = false;
+      current.processing = false;
+    };
+  }, [sessionKey]);
+  const stop = () => lifecycle.current.stop();
   const start = async () => {
-    if (listening) {
+    const current = lifecycle.current;
+    if (current.active) {
       stop();
       return;
     }
+    if (current.processing) return;
     if (!window.isSecureContext) {
       onError(
-        'Mikrofon için güvenli HTTPS bağlantısı gerekli. Metinle devam edebilirsin.',
+        'Mikrofon için HTTPS bağlantısı gerekli. Metinle devam edebilirsin.',
       );
       return;
     }
+    const generation = ++current.generation;
+    const valid = () => generation === current.generation;
+    const fail = (message: string) => {
+      if (valid()) callbacks.current.onError(message);
+    };
+    current.active = true;
     setTranscript('');
+    const finish = () => {
+      if (valid()) {
+        current.active = false;
+        setListening(false);
+      }
+    };
     if (settings.sttProvider === 'whisper') {
+      let stream: MediaStream | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const controller = new AbortController();
+      const cancelRequest = () => {
+        controller.abort();
+        stream?.getTracks().forEach((t) => t.stop());
+        if (timer) clearTimeout(timer);
+      };
+      current.cancel = cancelRequest;
+      current.stop = () => {
+        current.generation++;
+        cancelRequest();
+        current.active = false;
+        setListening(false);
+      };
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-        });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!valid()) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         const media = new MediaRecorder(stream);
-        recorder.current = media;
         const chunks: BlobPart[] = [];
         media.ondataavailable = (e) => chunks.push(e.data);
+        current.stop = () => {
+          if (media.state === 'recording') media.stop();
+        };
+        const cancelStream = current.cancel;
+        current.cancel = () => {
+          media.onstop = null;
+          if (media.state === 'recording') media.stop();
+          cancelStream();
+        };
+        media.onerror = () => {
+          current.cancel();
+          finish();
+          fail('Ses kaydı durdu. Tekrar deneyebilirsin.');
+        };
         media.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          if (timer.current) clearTimeout(timer.current);
-          setListening(false);
-          if (!mounted.current) return;
+          stream?.getTracks().forEach((t) => t.stop());
+          if (timer) clearTimeout(timer);
+          finish();
+          if (!valid()) return;
+          current.processing = true;
+          setProcessing(true);
           try {
             const bytes = await new Blob(chunks, {
               type: media.mimeType,
             }).arrayBuffer();
-            const AudioContextConstructor = window.AudioContext;
-            const ac = new AudioContextConstructor();
+            const ac = new AudioContext();
             let decoded: AudioBuffer;
             try {
               decoded = await ac.decodeAudioData(bytes);
             } finally {
               await ac.close();
             }
-            const length = Math.ceil(decoded.duration * 16000);
-            const offline = new OfflineAudioContext(1, length, 16000);
+            if (!valid()) return;
+            if (decoded.duration <= 0 || decoded.duration > 65)
+              throw new Error('Ses kaydı en fazla 60 saniye olabilir.');
+            const offline = new OfflineAudioContext(
+              1,
+              Math.ceil(decoded.duration * 16000),
+              16000,
+            );
             const source = offline.createBufferSource();
             source.buffer = decoded;
             source.connect(offline.destination);
             source.start();
             const rendered = await offline.startRendering();
-            const samples = rendered.getChannelData(0);
-            const wav = new ArrayBuffer(44 + samples.length * 2);
-            const view = new DataView(wav);
-            const write = (o: number, s: string) => {
-              for (let i = 0; i < s.length; i++)
-                view.setUint8(o + i, s.charCodeAt(i));
-            };
-            write(0, 'RIFF');
-            view.setUint32(4, 36 + samples.length * 2, true);
-            write(8, 'WAVE');
-            write(12, 'fmt ');
-            view.setUint32(16, 16, true);
-            view.setUint16(20, 1, true);
-            view.setUint16(22, 1, true);
-            view.setUint32(24, 16000, true);
-            view.setUint32(28, 32000, true);
-            view.setUint16(32, 2, true);
-            view.setUint16(34, 16, true);
-            write(36, 'data');
-            view.setUint32(40, samples.length * 2, true);
-            samples.forEach((n, i) =>
-              view.setInt16(
-                44 + i * 2,
-                Math.max(-1, Math.min(1, n)) * (n < 0 ? 32768 : 32767),
-                true,
-              ),
+            if (!valid()) return;
+            const text = await sendWhisper(
+              pcm16Wav(rendered.getChannelData(0)),
+              settings.sttEndpoint,
+              AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
             );
-            const data = new FormData();
-            data.append(
-              'file',
-              new Blob([wav], { type: 'audio/wav' }),
-              'command.wav',
-            );
-            data.append('language', 'tr');
-            data.append('response_format', 'json');
-            const r = await fetch(settings.sttEndpoint, {
-              method: 'POST',
-              body: data,
-              signal: AbortSignal.timeout(60000),
-            });
-            if (!r.ok) throw new Error('Whisper sunucusu sesi işleyemedi.');
-            const result = (await r.json()) as { text?: string };
-            if (!result.text) throw new Error('Ses metne çevrilemedi.');
-            input.current(result.text);
+            if (valid()) {
+              setTranscript(text);
+              callbacks.current.onText(text);
+            }
           } catch (e) {
-            errors.current(e instanceof Error ? e.message : 'Ses işlenemedi.');
+            if (!controller.signal.aborted)
+              fail(e instanceof Error ? e.message : 'Ses işlenemedi.');
+          } finally {
+            if (valid()) {
+              current.processing = false;
+              setProcessing(false);
+            }
           }
         };
         media.start();
         setListening(true);
-        timer.current = setTimeout(
-          () => media.state === 'recording' && media.stop(),
-          60000,
-        );
+        timer = setTimeout(() => current.stop(), 60000);
       } catch {
-        onError('Mikrofon açılamadı. Tarayıcı izinlerini kontrol et.');
+        cancelRequest();
+        finish();
+        fail('Mikrofon açılamadı. Tarayıcı izinlerini kontrol et.');
       }
       return;
     }
-    const w = window as unknown as {
+    const browser = window as unknown as {
       SpeechRecognition?: new () => Recognition;
       webkitSpeechRecognition?: new () => Recognition;
     };
-    const Constructor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    const Constructor =
+      browser.SpeechRecognition || browser.webkitSpeechRecognition;
     if (!Constructor) {
-      onError(
+      finish();
+      fail(
         'Bu tarayıcı Türkçe ses tanımayı desteklemiyor. Komutunu yazabilir veya Profil’den yerel Whisper seçebilirsin.',
       );
       return;
     }
-    const r = new Constructor();
-    recognizer.current = r;
-    r.lang = 'tr-TR';
-    r.continuous = false;
-    r.interimResults = true;
-    r.onresult = (e) => {
-      let final = '';
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) final += e.results[i][0].transcript;
-        else interim += e.results[i][0].transcript;
-      }
-      setTranscript(final || interim);
-      if (final) input.current(final);
-    };
-    r.onerror = (e) => {
-      onError(
-        e.error === 'not-allowed'
-          ? 'Mikrofon izni verilmedi. Komutunu yazarak devam edebilirsin.'
-          : e.error === 'no-speech'
-            ? 'Ses duyamadım. Tekrar deneyebilirsin.'
-            : 'Ses tanıma bağlantısı kurulamadı. Komutunu yazarak devam edebilirsin.',
-      );
-      setListening(false);
-    };
-    r.onend = () => {
-      setListening(false);
-      if (timer.current) clearTimeout(timer.current);
-    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      r.start();
+      const recognition = recognize(
+        new Constructor(),
+        (text) => {
+          if (valid()) setTranscript(text);
+        },
+        (text) => {
+          if (valid()) callbacks.current.onText(text);
+        },
+        fail,
+        () => {
+          if (timer) clearTimeout(timer);
+          finish();
+        },
+      );
+      current.stop = recognition.stop;
+      current.cancel = () => {
+        if (timer) clearTimeout(timer);
+        recognition.cancel();
+      };
       setListening(true);
-      timer.current = setTimeout(() => r.stop(), 60000);
+      timer = setTimeout(recognition.stop, 60000);
     } catch {
-      onError('Mikrofon başlatılamadı.');
+      finish();
+      fail('Mikrofon başlatılamadı.');
     }
   };
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      recognizer.current?.abort();
-      if (recorder.current) {
-        recorder.current.onstop = null;
-        recorder.current.stream.getTracks().forEach((t) => t.stop());
-      }
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, []);
-  return { listening, transcript, start, stop };
+  const cancel = () => {
+    const current = lifecycle.current;
+    current.generation++;
+    current.cancel();
+    current.active = false;
+    current.processing = false;
+    setListening(false);
+    setProcessing(false);
+    setTranscript('');
+  };
+  return { listening, processing, transcript, start, stop, cancel };
 }

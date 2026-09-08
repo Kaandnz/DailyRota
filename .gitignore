@@ -36,3 +36,11 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
+
+# Firebase generated state and logs
+.firebase/
+firebase-debug*.log
+*.tsbuildinfo
+
+firestore-debug.log
+ui-debug.log

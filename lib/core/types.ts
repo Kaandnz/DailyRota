@@ -68,9 +68,10 @@ export interface Settings {
   sttProvider: 'browser' | 'whisper';
   sttEndpoint: string;
 }
+export type ItemChanges = { [K in keyof Item]?: Item[K] | null };
 export type Operation =
   | { type: 'create'; item: Partial<Item> & { kind: Kind; title: string } }
-  | { type: 'update'; id: string; changes: Partial<Item> }
+  | { type: 'update'; id: string; changes: ItemChanges }
   | { type: 'delete'; id: string }
   | { type: 'complete'; id: string }
   | { type: 'pay'; id: string; accountId?: string }

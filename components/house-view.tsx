@@ -420,6 +420,7 @@ export function HouseView(
                                 defaults: {
                                   title: `${v.title} bakımı`,
                                   category: 'Ulaşım',
+                                  vehicleId: v.id,
                                 },
                               })
                             }
@@ -439,6 +440,36 @@ export function HouseView(
                           </button>
                         </div>
                       </div>
+                      <Panel
+                        title="Bakım, muayene ve yaklaşan araç işleri"
+                        action={
+                          <button
+                            className="text-button"
+                            onClick={() =>
+                              edit({
+                                kind: 'task',
+                                defaults: {
+                                  vehicleId: v.id,
+                                  category: 'Ulaşım',
+                                  title: `${v.title} muayenesi`,
+                                },
+                              })
+                            }
+                          >
+                            İşlem planla
+                          </button>
+                        }
+                      >
+                        <Records
+                          items={state.items.filter(
+                            (i) =>
+                              i.vehicleId === v.id &&
+                              ['task', 'event', 'bill'].includes(i.kind),
+                          )}
+                          props={props}
+                          kind="task"
+                        />
+                      </Panel>
                       <Panel title="Yakıt, bakım, sigorta ve diğer giderler">
                         <Records
                           items={expenses}

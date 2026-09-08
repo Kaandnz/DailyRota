@@ -32,6 +32,14 @@ export function Dashboard(props: ViewProps) {
   const plans = agenda(state);
   const payments = upcoming(state);
   const shopping = state.items.filter((i) => i.kind === 'shopping' && !i.done);
+  const recentExpenses = state.items
+    .filter((i) => i.kind === 'expense')
+    .sort(
+      (a, b) =>
+        (b.date || '').localeCompare(a.date || '') ||
+        b.createdAt.localeCompare(a.createdAt),
+    )
+    .slice(0, 5);
   const goals = state.items.filter((i) => i.kind === 'goal');
   const cats = Object.entries(f.byCategory).sort((a, b) => b[1] - a[1]);
   const colors = [
@@ -276,6 +284,28 @@ export function Dashboard(props: ViewProps) {
               add="Hedef ekle"
               onAdd={() => edit({ kind: 'goal' })}
               icon={Target}
+            />
+          )}
+        </Panel>
+        <Panel
+          title="Son harcamaların"
+          action={
+            <PanelLink onClick={() => navigate('finance', 'transactions')}>
+              Tüm hareketler
+            </PanelLink>
+          }
+        >
+          {recentExpenses.length ? (
+            recentExpenses.map((i) => (
+              <Row key={i.id} item={i} props={props} compact />
+            ))
+          ) : (
+            <Blank
+              title="Henüz harcama yok"
+              description="Eklediğin son harcamalar burada görünecek."
+              add="Gider ekle"
+              onAdd={() => edit({ kind: 'expense' })}
+              icon={Wallet}
             />
           )}
         </Panel>

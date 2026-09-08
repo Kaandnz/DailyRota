@@ -1,210 +1,174 @@
 'use client';
-import {
-  useState,
-  useRef,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-} from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   emptyState,
   type State,
   type Operation,
-  type Context,
   type Plan,
+  type Context,
 } from '@/lib/core/types';
-import { applyOperations, undo, needsConfirmation } from '@/lib/core/engine';
-import { demoState } from '@/lib/core/demo';
-import { validateImport } from '@/lib/core/validation';
+import { needsConfirmation } from '@/lib/core/engine';
+import { ActionError, type ActionRequest } from '@/lib/core/actions';
 import { parseCommand } from '@/lib/assistant/parser';
 import { normalize } from '@/lib/core/date';
 import { OllamaProvider } from '@/lib/assistant/providers';
+import {
+  loadFirebase,
+  writeFirebase,
+  watchFirebase,
+  observeAccount,
+  emailAccount,
+  logoutFirebase,
+  storageError,
+  type RotaUser,
+} from '@/lib/storage/firebase';
+import { registerRotaTools, type ModelContext } from '@/lib/assistant/webmcp';
 import { toast } from '@/components/ui/toast';
-
-const STORAGE_KEY = 'dailyrota_local_state';
-
-function readStoredState(): State {
-  if (typeof window === 'undefined') return emptyState();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return demoState();
-}
-
-function writeStoredState(state: State) {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {}
-}
 
 export interface Pending {
   title: string;
   operations?: Operation[];
-  payload?: Record<string, unknown>;
+  payload?: Omit<ActionRequest, 'version'>;
   version: number;
   source: 'manual' | 'assistant';
 }
+const emptyUser: RotaUser = { id: '', name: '', email: '', anonymous: true };
 export function useRota() {
   const [state, setState] = useState<State>(emptyState);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [auth, setAuth] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPendingState] = useState<Pending | null>(null);
+  const pendingRef = useRef<Pending | null>(null);
+  const setPending = useCallback((next: Pending | null) => {
+    pendingRef.current = next;
+    setPendingState(next);
+  }, []);
   const [reply, setReply] = useState('');
-  const [user, setUser] = useState({ name: '', email: '' });
+  const [user, setUser] = useState<RotaUser>(emptyUser);
   const [context, setContext] = useState<Context>({});
   const [lastCommand, setLastCommand] = useState('');
   const gate = useRef(false);
   const stateRef = useRef(state);
-  useLayoutEffect(() => {
-    stateRef.current = state;
-  }, [state]);
-  const refresh = useCallback(async () => {
-    try {
-      const r = await fetch('/api/state');
-      const ct = r.headers.get('content-type') || '';
-      if (!ct.includes('application/json')) throw new Error('NO_API');
-      const data = (await r.json()) as {
-        state: State;
-        user: { name: string; email: string };
-        error?: string;
-        plan: Plan;
-        version: number;
-      };
-      if (!r.ok) {
-        setAuth(r.status === 401);
-        throw new Error(data.error || 'Veriler alınamadı.');
-      }
-      setState(data.state);
-      setUser(data.user);
-      setError('');
-      setAuth(false);
-      writeStoredState(data.state);
-    } catch {
-      const local = readStoredState();
-      setState(local);
-      setUser({ name: 'Misafir Kullanıcı', email: '' });
-      setError('');
-      setAuth(false);
-    } finally {
-      setLoading(false);
-    }
+  const userRef = useRef(user);
+  const generation = useRef(0);
+  const alive = useRef(true);
+  const watcher = useRef<(() => void) | undefined>(undefined);
+  const accept = useCallback((next: State) => {
+    stateRef.current = next;
+    setState(next);
   }, []);
+  const clearSession = useCallback(() => {
+    generation.current++;
+    watcher.current?.();
+    watcher.current = undefined;
+    userRef.current = emptyUser;
+    setUser(emptyUser);
+    accept(emptyState());
+    setPending(null);
+    setContext({});
+    setReply('');
+    setLastCommand('');
+  }, [accept, setPending]);
+  const refresh = useCallback(async () => {
+    const request = ++generation.current;
+    try {
+      const data = await loadFirebase();
+      if (!alive.current || request !== generation.current) return;
+      if (userRef.current.id && userRef.current.id !== data.user.id) {
+        setPending(null);
+        setContext({});
+        setReply('');
+        setLastCommand('');
+      }
+      userRef.current = data.user;
+      setUser(data.user);
+      accept(data.state);
+      setError('');
+      watcher.current?.();
+      watcher.current = watchFirebase(
+        data.user.id,
+        (next) => {
+          if (!alive.current || userRef.current.id !== data.user.id) return;
+          if (next.version >= stateRef.current.version) accept(next);
+          setError('');
+        },
+        (e) => {
+          if (alive.current && userRef.current.id === data.user.id)
+            setError(storageError(e));
+        },
+      );
+    } catch (e) {
+      if (alive.current && request === generation.current)
+        setError(storageError(e));
+    } finally {
+      if (alive.current && request === generation.current) setLoading(false);
+    }
+  }, [accept, setPending]);
   useEffect(() => {
-    queueMicrotask(() => void refresh());
-    const handle = () => void refresh();
-    window.addEventListener('online', handle);
-    return () => window.removeEventListener('online', handle);
-  }, [refresh]);
-  const run = useCallback(
-    async (
-      payload: Record<string, unknown>,
-      version = stateRef.current.version,
-    ) => {
+    alive.current = true;
+    const unsubscribe = observeAccount((uid) => {
+      if (uid !== userRef.current.id) {
+        clearSession();
+        setLoading(true);
+        void refresh();
+      }
+    });
+    const reconnect = () => void refresh();
+    window.addEventListener('online', reconnect);
+    const cancelWatcher = () => {
+      generation.current++;
+      watcher.current?.();
+    };
+    return () => {
+      alive.current = false;
+      cancelWatcher();
+      unsubscribe();
+      window.removeEventListener('online', reconnect);
+    };
+  }, [refresh, clearSession]);
+  useEffect(() => {
+    const registry = (document as Document & { modelContext?: ModelContext })
+      .modelContext;
+    if (!registry?.registerTool) return;
+    const lifecycle = new AbortController();
+    void registerRotaTools(
+      registry,
+      () => {
+        if (!userRef.current.id)
+          throw new Error('Önce kişisel alanına bağlan.');
+        return stateRef.current;
+      },
+      (plan, version) => {
+        if (gate.current || pendingRef.current)
+          throw new Error('Önce devam eden işlemi tamamla.');
+        setReply(plan.reply);
+        if (plan.operations.length)
+          setPending({
+            title: plan.reply,
+            operations: plan.operations,
+            version,
+            source: 'assistant',
+          });
+      },
+      lifecycle.signal,
+    ).catch(() => {
+      /* Optional browser API; visible controls remain available. */
+    });
+    return () => lifecycle.abort();
+  }, [setPending]);
+  const account = useCallback(
+    async (email: string, password: string, mode: 'login' | 'register') => {
       if (gate.current) return false;
       gate.current = true;
       setBusy(true);
       try {
-        let appliedState: State | null = null;
-        try {
-          const r = await fetch('/api/action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, version }),
-          });
-          const ct = r.headers.get('content-type') || '';
-          if (ct.includes('application/json')) {
-            const data = (await r.json()) as {
-              state: State;
-              user: { name: string; email: string };
-              error?: string;
-              plan: Plan;
-              version: number;
-            };
-            if (!r.ok) {
-              if (r.status === 409) await refresh();
-              throw new Error(data.error || 'İşlem kaydedilemedi.');
-            }
-            appliedState = data.state;
-          }
-        } catch (netErr) {
-          if (
-            netErr instanceof Error &&
-            !netErr.message.includes('fetch') &&
-            netErr.message !== 'NO_API' &&
-            !netErr.message.includes('JSON')
-          ) {
-            throw netErr;
-          }
-        }
-
-        if (!appliedState) {
-          const current = stateRef.current;
-          if (payload.type === 'undo') {
-            appliedState = undo(current);
-          } else if (payload.type === 'demo') {
-            appliedState = demoState();
-            appliedState.version = current.version + 1;
-          } else if (payload.type === 'import') {
-            const imported = (payload as { state: State }).state;
-            validateImport(imported);
-            appliedState = {
-              ...emptyState(),
-              items: imported.items,
-              settings: imported.settings,
-              version: current.version + 1,
-              demo: false,
-            };
-          } else if (payload.type === 'reset') {
-            appliedState = { ...emptyState(), version: current.version + 1 };
-          } else {
-            const ops = (payload.operations as Operation[]) || [];
-            appliedState = applyOperations(
-              current,
-              ops,
-              payload.source === 'assistant' ? 'assistant' : 'manual',
-              typeof payload.summary === 'string'
-                ? payload.summary
-                : 'Kayıt güncellendi',
-            );
-          }
-        }
-
-        setState(appliedState);
-        writeStoredState(appliedState);
-        setError('');
-        setPending(null);
-        const newest = appliedState.history?.find(
-          (h: { undone?: boolean }) => !h.undone,
-        );
-        if (newest?.patches?.length) {
-          const item = appliedState.items.find(
-            (i: { id: string }) => i.id === newest.patches[0].id,
-          );
-          if (item)
-            setContext((c) => ({
-              ...c,
-              lastId: item.id,
-              ...(['stock', 'shopping'].includes(item.kind)
-                ? { lastProduct: item.title }
-                : {}),
-            }));
-        }
-        toast.add({
-          title:
-            payload.type === 'undo' ? 'Son işlem geri alındı.' : 'Kaydedildi.',
-          type: 'success',
-        });
+        await emailAccount(email, password, mode);
+        // Linking a guest preserves its UID, so the auth observer alone is insufficient.
+        await refresh();
         return true;
       } catch (e) {
-        toast.add({
-          title: e instanceof Error ? e.message : 'İşlem kaydedilemedi.',
-          type: 'error',
-        });
-        return false;
+        throw new Error(storageError(e));
       } finally {
         gate.current = false;
         setBusy(false);
@@ -212,15 +176,78 @@ export function useRota() {
     },
     [refresh],
   );
+  const logout = useCallback(async () => {
+    if (gate.current) return;
+    gate.current = true;
+    setBusy(true);
+    try {
+      await logoutFirebase();
+    } catch (e) {
+      toast.add({ title: storageError(e), type: 'error' });
+    } finally {
+      gate.current = false;
+      setBusy(false);
+    }
+  }, []);
+  const run = useCallback(
+    async (
+      payload: Omit<ActionRequest, 'version'>,
+      version = stateRef.current.version,
+    ) => {
+      if (gate.current) return false;
+      if (!userRef.current.id) {
+        toast.add({ title: 'Kayıt alanına bağlanmayı bekle.', type: 'error' });
+        return false;
+      }
+      gate.current = true;
+      setBusy(true);
+      const uid = userRef.current.id;
+      try {
+        const next = await writeFirebase({ ...payload, version }, uid);
+        if (uid !== userRef.current.id) return false;
+        if (next.version >= stateRef.current.version) accept(next);
+        setError('');
+        setPending(null);
+        const newest = next.history.find((h) => !h.undone);
+        const item = next.items.find((i) => i.id === newest?.patches[0]?.id);
+        if (item)
+          setContext((c) => ({
+            ...c,
+            lastId: item.id,
+            ...(['stock', 'shopping'].includes(item.kind)
+              ? { lastProduct: item.title }
+              : {}),
+          }));
+        toast.add({
+          title:
+            payload.type === 'undo' ? 'Son işlem geri alındı.' : 'Kaydedildi.',
+          type: 'success',
+        });
+        return true;
+      } catch (e) {
+        if (e instanceof ActionError && e.status === 409) {
+          setPending(null);
+          await refresh();
+        }
+        toast.add({ title: storageError(e), type: 'error' });
+        return false;
+      } finally {
+        gate.current = false;
+        setBusy(false);
+      }
+    },
+    [accept, refresh, setPending],
+  );
   const act = useCallback(
     async (
       operations: Operation[],
-      summary = 'Kayıt güncellendi',
+      summary = 'Kayıt güncellenecek',
       source: 'manual' | 'assistant' = 'manual',
       forcePreview = false,
     ) => {
       if (!operations.length) return true;
-      if (needsConfirmation(operations) || forcePreview) {
+      if (gate.current || pending) return false;
+      if (needsConfirmation(operations, stateRef.current) || forcePreview) {
         setPending({
           title: summary,
           operations,
@@ -231,8 +258,16 @@ export function useRota() {
       }
       return run({ operations, summary, source });
     },
-    [run],
+    [run, pending, setPending],
   );
+  const say = useCallback((text: string) => {
+    if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
+      return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'tr-TR';
+    window.speechSynthesis.speak(utterance);
+  }, []);
   const confirm = useCallback(async () => {
     if (!pending) return;
     const ok = await run(
@@ -245,21 +280,14 @@ export function useRota() {
       },
       pending.version,
     );
-    if (ok && pending.source === 'assistant')
-      setReply('İşlem tamamlandı. ' + pending.title);
-  }, [pending, run]);
-  const say = useCallback((text: string) => {
-    if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
-      return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'tr-TR';
-    u.rate = 1;
-    window.speechSynthesis.speak(u);
-  }, []);
+    if (ok && pending.source === 'assistant') {
+      setReply('Onayladığın işlem tamamlandı.');
+      say('İşlem tamamlandı.');
+    }
+  }, [pending, run, say]);
   const ask = useCallback(
     async (text: string) => {
-      if (!text.trim() || gate.current) return;
+      if (!text.trim() || gate.current || !userRef.current.id) return;
       const normalized = normalize(text.trim()).replace(/[.!?]/g, '');
       setLastCommand(text);
       if (
@@ -274,56 +302,33 @@ export function useRota() {
         setReply('İşlem iptal edildi.');
         return;
       }
+      if (pending) {
+        setReply('Önce bekleyen işlemi onayla veya iptal et.');
+        return;
+      }
       if (['geri al', 'son islemi geri al'].includes(normalized)) {
-        const ok = await run({ type: 'undo' });
-        if (ok) {
+        if (await run({ type: 'undo' })) {
           setReply('Son işlem geri alındı.');
           say('Son işlem geri alındı.');
         }
         return;
       }
-      if (pending) {
-        setReply('Önce bekleyen işlemi onayla veya iptal et.');
-        return;
-      }
       gate.current = true;
       setBusy(true);
+      const snapshot = stateRef.current;
+      const uid = userRef.current.id;
       try {
-        let plan: Plan;
-        let model = false;
-        if (stateRef.current.settings.aiProvider === 'ollama') {
-          model = true;
-          plan = await new OllamaProvider().interpret(
-            text,
-            stateRef.current,
-            context,
+        const model = snapshot.settings.aiProvider === 'ollama';
+        const plan: Plan = model
+          ? await new OllamaProvider().interpret(text, snapshot, context)
+          : parseCommand(text, snapshot, context);
+        if (
+          uid !== userRef.current.id ||
+          snapshot.version !== stateRef.current.version
+        )
+          throw new Error(
+            'Kayıtların değişti. Komutunu güncel verilerle tekrar gönder.',
           );
-        } else {
-          try {
-            const r = await fetch('/api/assistant', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text, context }),
-            });
-            const ct = r.headers.get('content-type') || '';
-            if (!ct.includes('application/json')) throw new Error('NO_API');
-            const data = (await r.json()) as {
-              state: State;
-              user: { name: string; email: string };
-              error?: string;
-              plan: Plan;
-              version: number;
-            };
-            if (!r.ok) throw new Error(data.error || 'Asistan yanıt veremedi.');
-            if (data.version !== stateRef.current.version) {
-              await refresh();
-              throw new Error('Veriler yenilendi. Komutunu tekrar gönder.');
-            }
-            plan = data.plan;
-          } catch {
-            plan = parseCommand(text, stateRef.current, context);
-          }
-        }
         setContext(plan.context);
         setReply(plan.reply);
         gate.current = false;
@@ -342,19 +347,18 @@ export function useRota() {
           } else say(plan.reply);
         } else say(plan.reply);
       } catch (e) {
-        setReply(e instanceof Error ? e.message : 'Asistana bağlanılamadı.');
+        setReply(storageError(e));
       } finally {
         gate.current = false;
         setBusy(false);
       }
     },
-    [act, context, pending, confirm, run, refresh, say],
+    [act, context, pending, confirm, run, say, setPending],
   );
   return {
     state,
     loading,
     error,
-    auth,
     busy,
     pending,
     setPending,
@@ -367,6 +371,8 @@ export function useRota() {
     confirm,
     ask,
     lastCommand,
+    account,
+    logout,
   };
 }
 export type Rota = ReturnType<typeof useRota>;
