@@ -1,7 +1,7 @@
 import type { State, Plan, Context, CustomApiEntry } from '../core/types';
 import { applyOperations } from '../core/engine';
 import { today } from '../core/date';
-import { app, initAppCheck } from '../storage/firebase';
+import { app, auth, initAppCheck } from '../storage/firebase';
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
 import {
   populateLocalKeys,
@@ -271,6 +271,102 @@ export class OllamaProvider implements AssistantProvider {
   }
 }
 
+export class CloudProxyAssistantProvider implements AssistantProvider {
+  async interpret(text: string, state: State, context: Context): Promise<Plan> {
+    let token = '';
+    const user = auth.currentUser;
+    if (user) {
+      try {
+        token = await user.getIdToken();
+      } catch {
+        // Token okuma hatası
+      }
+    }
+
+    if (!token) {
+      throw new Error(
+        'Bulut asistanını kullanmak için lütfen oturum açın (Misafir oturumu veya E-posta).',
+      );
+    }
+
+    const systemPrompt = buildGeminiSystemPrompt(state, context);
+    const preferredChain = (state.settings.customApiChain || [])
+      .filter((e) => e.enabled !== false)
+      .map((e) => ({
+        provider: e.id,
+        model: e.model,
+        endpoint: e.endpoint,
+      }));
+
+    let response: Response;
+    try {
+      response = await fetch('/api/assistant/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(35000),
+        body: JSON.stringify({
+          text,
+          systemPrompt,
+          preferredChain: preferredChain.length > 0 ? preferredChain : undefined,
+        }),
+      });
+    } catch (netErr: unknown) {
+      const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+      throw new Error(`Bulut asistan servisine bağlanılamadı: ${netMsg}`);
+    }
+
+    if (!response.ok) {
+      let errMsg = '';
+      try {
+        const errJson = (await response.json()) as { error?: string };
+        errMsg = errJson.error || '';
+      } catch {
+        errMsg = await response.text().catch(() => '');
+      }
+      throw new Error(errMsg || `Sunucu hatası (HTTP ${response.status})`);
+    }
+
+    const json = (await response.json()) as { success?: boolean; plan?: Plan };
+    const plan = json.plan;
+    if (
+      !plan ||
+      typeof plan.reply !== 'string' ||
+      !Array.isArray(plan.operations)
+    ) {
+      throw new Error('Sunucu geçerli bir işlem önerisi döndürmedi.');
+    }
+
+    if (plan.operations.length) {
+      applyOperations(
+        state,
+        plan.operations,
+        'assistant',
+        'Sunucu model önerisi doğrulaması',
+      );
+    }
+
+    const proposedContext =
+      plan.context && typeof plan.context === 'object' ? plan.context : context;
+    const safeContext: Context = {};
+    for (const key of ['lastId', 'lastProduct', 'topic'] as const) {
+      if (typeof proposedContext[key] === 'string') {
+        safeContext[key] = proposedContext[key]!.slice(0, 200);
+      }
+    }
+
+    return {
+      reply: plan.reply.slice(0, 10000),
+      operations: plan.operations,
+      context: safeContext,
+      recognized: plan.recognized !== false,
+      draftDetails: plan.draftDetails || undefined,
+    };
+  }
+}
+
 export class ChainAssistantProvider implements AssistantProvider {
   async interpret(text: string, state: State, context: Context): Promise<Plan> {
     const rawChain = state.settings.customApiChain || [];
@@ -285,9 +381,20 @@ export class ChainAssistantProvider implements AssistantProvider {
     );
 
     if (chain.length === 0) {
-      throw new Error(
-        'Özel API zincirinde etkin bir sağlayıcı bulunamadı. Lütfen Profil > Asistan ayarlarından bir API anahtarı ekleyin.',
-      );
+      // Yerel ortamda anahtar yoksa, Firebase Cloud Proxy'yi (Secret Manager) dene
+      try {
+        return await new CloudProxyAssistantProvider().interpret(
+          text,
+          state,
+          context,
+        );
+      } catch (proxyErr: unknown) {
+        const proxyMsg =
+          proxyErr instanceof Error ? proxyErr.message : String(proxyErr);
+        throw new Error(
+          `Özel API zincirinde etkin bir sağlayıcı bulunamadı (yerel anahtar yok ve bulut kasası yanıt vermedi: ${proxyMsg})`,
+        );
+      }
     }
 
     const errors: string[] = [];
@@ -620,11 +727,10 @@ export async function testCustomApiConnection(
           } else if (
             errJson.error &&
             typeof errJson.error === 'object' &&
-            'message' in errJson.error
+            'message' in errJson.error &&
+            typeof (errJson.error as { message?: unknown }).message === 'string'
           ) {
-            detail = String(
-              (errJson.error as { message?: unknown }).message || '',
-            );
+            detail = (errJson.error as { message: string }).message;
           } else if (typeof errJson.message === 'string') {
             detail = errJson.message;
           } else if (typeof errJson.detail === 'string') {

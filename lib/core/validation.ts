@@ -245,7 +245,9 @@ export function validateSettings(s: Settings) {
     !s ||
     !safeString(s.name, 80) ||
     !cash(s.monthlyBudget) ||
-    !['rules', 'ollama', 'gemini', 'custom_chain'].includes(s.aiProvider) ||
+    !['rules', 'ollama', 'gemini', 'custom_chain', 'cloud_proxy'].includes(
+      s.aiProvider,
+    ) ||
     !['browser', 'whisper'].includes(s.sttProvider) ||
     !safeString(s.model, 100) ||
     !safeString(s.endpoint, 2048) ||

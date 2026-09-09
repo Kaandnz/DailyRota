@@ -12,7 +12,7 @@
  */
 export const FIXED_GEMINI_MODEL =
   (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_GEMINI_MODEL) ||
-  'gemini-3.7-flash';
+  'gemini-3.5-flash';
 
 export function formatGeminiModel(model: string = FIXED_GEMINI_MODEL): string {
   return model

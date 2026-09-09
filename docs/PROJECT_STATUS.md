@@ -1,6 +1,6 @@
 # Rota — proje durumu ve ajan devri
 
-Son güncelleme: **9 Eylül 2026**. Durum: **API anahtarları kullanıcı isteği doğrultusunda arayüzden tamamen kaldırılarak `.env.local` ortam değişkenlerine (`NEXT_PUBLIC_GEMINI_API_KEY`, `NEXT_PUBLIC_OPENROUTER_API_KEY`, vb.) taşındı. Arayüzden yalnızca model sıralaması (↑ / ↓), model adı ve etkinlik ayarlanabiliyor. 147/147 test, typecheck, oxlint ve build tam başarıyla doğrulandı.**
+Son güncelleme: **9 Eylül 2026**. Durum: **Kullanıcı kararı doğrultusunda Senaryo 1 (Firebase Secret Manager + Cloud Functions Proxy mimarisi) kuruldu. `functions/` paketi (Firebase Functions v2, Node 22, `assistantChat`), Google Cloud Secret Manager entegrasyonu, Firebase Auth ID token koruması, Firebase Hosting rewrite (`/api/assistant/chat`), `CloudProxyAssistantProvider` ve `cloud_proxy` ayar modu tamamlandı. 150/150 test, functions tsc build, root typecheck, oxlint (0 hata/0 uyarı) ve vinext build başarıyla doğrulandı.**
 
 ## Nereden devam edilmeli?
 
@@ -12,14 +12,15 @@ Son güncelleme: **9 Eylül 2026**. Durum: **API anahtarları kullanıcı isteğ
 - Katmanlar/veri güvenliği: `docs/ARCHITECTURE.md`
 - İsteğe bağlı kendi modelini/ses sunucunu kurma: `docs/LOCAL_ASSISTANT.md`
 
-Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni çalışmada önce `git status` ve mevcut canlı sürümü kontrol et; bu notu yeni değişiklik/test sonuçlarıyla güncelle. Sadece kaynak dosyası bulunmasını, gerçek cihazda test edilmiş sayma.
+Bu teslim için beklenen kullanıcı ayarı: Kullanıcı Firebase konsolundan projeyi **Blaze** planına geçirecek ve `firebase functions:secrets:set GROQ_API_KEY` vb. komutlarla Secret Manager anahtarlarını yükleyecektir. Yeni çalışmada önce `git status` ve mevcut canlı sürümü kontrol et; bu notu yeni değişiklik/test sonuçlarıyla güncelle.
 
 ## Kullanıcı kararları
 
 - Kullanıcı açıkça **Firebase adresini kullanmaya devam et** dedi. Yeni Sites yayını oluşturma; `.openai/hosting.json` eski Sites kaydını korur.
 - Kullanıcı **“ayarları ben yaparım sen kodu yap”** dedi. Konsol ayarlarını değiştirme; gerekiyorsa ne yapması gerektiğini tarif et. Anonymous ve Email/Password yöntemleri kullanıcı tarafından etkinleştirildi ve canlı SDK ile doğrulandı.
-- Ücretsiz Firebase AI Logic üzerinden Gemini Developer API (`gemini-3.7-flash`) sabit model olarak kilitlendi; Spark planında kalınacak, ücretli plana otomatik geçilmeyecek. App Check reCAPTCHA Enterprise (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) ile korunur.
-- Kullanıcı çoklu API sağlayıcı (Groq, OpenRouter, OpenAI vb.) anahtarlarını sıralı olarak girebilmeyi, sırasını değiştirebilmeyi ve asistanın bu sırayla çağrı yapmasını (öncelik & fallback) istedi.
+- Kullanıcı **Senaryo 1 (Anahtarlar bende kalsın - Secret Manager + Cloud Function, başkaları kullansın ama görmesin)** mimarisini seçti.
+- Ücretsiz Firebase AI Logic üzerinden Gemini Developer API (`gemini-3.5-flash`) seçeneği ve yerel Rota komut motoru korunmaktadır.
+- Kullanıcı çoklu API sağlayıcı (Groq, OpenRouter, OpenAI vb.) anahtarlarını sıralı olarak belirleyebilmeyi, asistanın bu sırayla çağrı yapmasını (öncelik & fallback) istedi.
 - Alt ajan kullanılması istenmedi. Alt ajan başlatma.
 - Para kuruş tamsayısı, tarihler Europe/Istanbul; gerçek alana otomatik örnek veri karıştırma. Model doğrudan veritabanı yazamaz.
 
@@ -48,7 +49,7 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 - **Anlık Sesli/Yazılı Düzeltme:** Onay bekleyen taslakta “Sünger 199 değil, 149 TL” komutu kalemi 149 TL yapar, açıklanmayan tutarı 751 TL'ye çıkarır, 1.000 TL toplamı korur.
 - **Bütçe Aşımı ve Çoklu Eşleşme Güvenliği:** Kalem toplamı harcamayı aştığında veya stokta birden fazla sünger eşleştiğinde mutasyon durdurulur ve kullanıcıdan açıklama istenir.
 - **Çoklu Eylem Grubu ve Atomik Geri Alma:** Finans, alışveriş listesi ve ev stoğu tek bir atomik eylem grubu olarak onaylanır; `undo()` ile tek adımda tümüyle geri alınır.
-- **Firebase AI Logic / Gemini Provider:** `@firebase/ai` ile `GoogleAIBackend` (`gemini-3.7-flash` sabit model) entegre edildi. Kullanıcı arayüzünden model giriş alanı kaldırılarak model sabitlendi. reCAPTCHA Enterprise App Check Site Key (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) yapılandırıldı. Gizlilik korumalı istem (not içerikleri/e-postalar modele gönderilmez), JSON çıktı doğrulama (`applyOperations`), 429 kota limiti ve App Check hata yakalama. Profil ayarlarında konsol adımları belgelendi.
+- **Firebase AI Logic / Gemini Provider:** `@firebase/ai` ile `GoogleAIBackend` (`gemini-3.5-flash` sabit model) entegre edildi. Kullanıcı arayüzünden model giriş alanı kaldırılarak model sabitlendi. reCAPTCHA Enterprise App Check Site Key (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) yapılandırıldı. Gizlilik korumalı istem (not içerikleri/e-postalar modele gönderilmez), JSON çıktı doğrulama (`applyOperations`), 429 kota limiti ve App Check hata yakalama. Profil ayarlarında konsol adımları belgelendi.
 - Görev/randevu/özel gün, takvim, alt görev, tekrar, günlük/haftalık plan önerisi, alışkanlık, hedef, not ve günlük özetler.
 - Alışveriş miktarı/fiyatı/kategorisi/önceliği, stok, bakım/tamir, envanter/garanti bağlantıları, araç giderleri/kilometre ve araçla bağlı planlar.
 - Ücretsiz Türkçe kurallar, isteğe bağlı Ollama, isteğe bağlı Gemini, tarayıcı Türkçe ses tanıma, yerel Whisper adaptörü, açılıp kapatılan sesli yanıt.

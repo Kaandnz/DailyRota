@@ -1,87 +1,148 @@
 # Rota · DailyTracker
 
-Türkçe, mobil öncelikli kişisel yaşam yönetim merkezi. Finans, planlar, alışveriş, ev stokları, hedefler, alışkanlıklar, araç ve notlar aynı alanda; sesli ve yazılı komutlar gerçek kayıtlara dönüşür.
+Türkçe, mobil öncelikli kişisel yaşam yönetim merkezi. Finans, planlar, alışveriş, ev stokları, hedefler, alışkanlıklar, araç ve notlar aynı alanda; sesli ve yazılı komutlar doğrulanmış uygulama işlemlerine dönüşür.
 
-**Uygulama:** https://dailyrota.web.app
+**Canlı Uygulama:** https://dailyrota.web.app  
+**Ajan Devri Dokümanı:** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) · [Ürün Gereksinimleri](docs/PRODUCT_REQUIREMENTS.md) · [Gereksinim Matrisi](docs/REQUIREMENTS_MATRIX.md)
 
-**Ajan devri:** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Başka bir ajan önce bu dosyayı, ardından [ürün gereksinimlerini](docs/PRODUCT_REQUIREMENTS.md) ve [kapsam/kanıt matrisini](docs/REQUIREMENTS_MATRIX.md) okumalı.
+---
 
-## Kullanım
+## Özellikler ve Kullanım
 
-1. Uygulamayı aç. Boş bir misafir alanıyla başlarsın. Profil → Tercihler’den ücretsiz hesap oluşturarak bu alandaki kayıtlarını e-postana bağla; başka cihazdan aynı hesapla giriş yapabilirsin.
-2. `+ Hızlı ekle` ile kayıt oluştur veya mikrofon/yazı alanını kullan: “450 TL market harcadım”, “Yarın saat 3’te dişçi randevum var”, “Kahve bitti”.
-3. Çoklu, yüksek tutarlı veya geçmişi etkileyen işlemlerde önizlemeyi kontrol et. “Tamam” de veya Onayla’ya bas. “Geri al” son işlemi geri çevirir.
-4. Profil → Verilerim’den JSON yedeğini indir. Eski sürümün tarayıcı kayıtları varsa aynı bölümden önce indirip ardından onayla içe aktarabilirsin; eski kopya otomatik silinmez.
-5. Uygulama kapalıyken hatırlatma için Profil → Tercihler’den takvimi ICS olarak telefon takvimine aktar.
+1. **Hayat Dashboard'u:** Tek ekranda günün görevleri, bütçe durumu, yaklaşan faturalar, stok/alışveriş ihtiyaçları ve finansal özet.
+2. **Sesli ve Yazılı Asistan:** Her ekrandan erişilebilen mikrofon veya yazılı komut alanı:
+   - *“Bugün marketten süt ve deterjan aldım, 350 TL tuttu.”* (Harcamayı kaydeder, alışveriş listesini günceller, ev stoğuna ekler).
+   - *“Banka hesabımda Yapı Kredi'de 51.000 TL var, Akbank kartına 13.000 TL borcum var, telefon faturam 500 TL.”* (Bileşik finansal durumu tek seferde ayrıştırıp önizleme sunar).
+3. **İşlem Önizlemesi ve Güvenli Onay:** Kritik, çoklu veya finansal işlemlerde sistem önce ne yapacağını gösterir. Kullanıcı onayladığında işlemler atomik olarak gerçekleşir.
+4. **Son 100 İşlem ve Geri Alma:** Hatalı bir işlem anında *"Geri al"* komutuyla veya profil geçmişinden tek tıkla eski haline döndürülebilir.
+5. **Kişisel Veri Bağımsızlığı:** Misafir oturumu, e-posta hesabı bağlama, tam JSON yedeği indirme/yükleme ve dış takvimlere (Google Calendar, Apple Takvim) ICS aktarımı.
 
-Örnek veriler yalnızca kullanıcı isteyince ve boş alana yüklenir; görünür biçimde işaretlenir. Misafir oturumu bu tarayıcıya bağlıdır: tarayıcı verilerini temizlemeden önce hesap oluştur veya yedek al.
+---
 
-## Geliştirme
+## Akıllı Asistan Seçenekleri
 
-Node 22.13+ ve npm gerekir. Kilit dosyası depodadır.
+Rota, kullanıcıyı tek bir modele veya ücretli servise mecbur bırakmaz:
+
+1. **Rota Komut Motoru (Ücretsiz & Çevrimdışı):** Türkçe günlük niyetleri yerel kurallarla anlar. API anahtarı veya internet gerektirmez.
+2. **Gemini Developer API (Firebase AI Logic):** Sabit model `gemini-3.5-flash`. Firebase App Check (reCAPTCHA Enterprise) ile korunur, kodda anahtar gerektirmez.
+3. **Özel API Zinciri (Öncelik & Fallback):**
+   - Groq, OpenRouter, OpenAI, DeepSeek, xAI (Grok), Google AI Studio vb. sağlayıcıları destekler.
+   - **Öncelik Sıralaması (↑ / ↓):** Modelleri istediğin sırada dizebilirsin.
+   - **Akıllı Fallback:** Birinci sıradaki sağlayıcı kota aşımı (429) veya ağ hatası verirse, asistan kesintiye uğramadan otomatik olarak yedek modele geçer.
+4. **Bulut Kasası (Firebase Secret Manager & Cloud Function):**
+   - API anahtarlarını tarayıcıya veya kod içerisine indirmeden, Google Cloud Secret Manager kasasında tutar.
+   - Başkaları siteni ziyaret ettiğinde anahtarlarını asla göremez veya çalamaz.
+5. **Kendi Modelim (Ollama & Yerel Whisper):**
+   - Bilgisayarındaki yerel Ollama (`qwen3:8b` vb.) ve Whisper.cpp sunucularını doğrudan bağlayabilirsin.
+
+---
+
+## Kurulum ve Yerel Geliştirme
+
+Node 22.13+ ve npm gerekir:
 
 ```sh
+# Bağımlılıkları yükle
 npm ci
+
+# Geliştirme sunucusunu başlat
 npm run dev
+
+# Tip kontrolü ve linter
 npm run typecheck
-npm test
 npm run lint
+
+# Birim testleri (150 test)
+npm test
+
+# Üretim derlemesi
 npm run build
 ```
 
-Vinext statik export çıktısı `dist/client` dizinidir. Firebase Hosting bunu sunar. Uygulama doğrudan Firebase Auth + Firestore SDK kullanır; Firebase yayını `/api/*` sunucusu gerektirmez. Kaynakta tutulan D1/API kodu eski Sites seçeneğidir ve birincil Firebase yolunda kullanılmaz.
+### Ortam Değişkenleri (`.env.local`)
 
-## Firebase kurulumu ve yayın
+Yerel geliştirme sırasında API anahtarlarını `.env.local` dosyasında tanımlayabilirsin. Bu anahtarlar veritabanına yazılmaz:
 
-Mevcut hedef `dailyrota` projesi. Web uygulaması public SDK ayarı `lib/storage/firebase-config.ts` içindedir; bu ayar bir sunucu sırrı değildir. Gerçek veri erişimi `firestore.rules` ile kullanıcı UID'sine kısıtlanır. Servis hesabı veya yönetici anahtarı tarayıcıya konmaz.
+```env
+# Google AI Studio
+NEXT_PUBLIC_GEMINI_API_KEY=AIzaSy...
 
-- Firebase Console → Authentication → Sign-in method: Email/Password ve Anonymous etkin olmalı. Email link, Identity Platform yükseltmesi veya ücretli AI gerekmez.
-- Firestore `(default)` oluşturulmuş durumda, bölge `europe-west1`.
-- Kendi projen için `.firebaserc` ve public SDK config'i değiştir; Auth alan adlarını kendi yayınınla eşleştir.
-- Firebase CLI ile kendi hesabında giriş yaptıktan sonra:
+# Groq Inc. (LPU)
+NEXT_PUBLIC_GROQ_API_KEY=gsk_...
+
+# OpenRouter
+NEXT_PUBLIC_OPENROUTER_API_KEY=sk-or-v1-...
+
+# OpenAI
+NEXT_PUBLIC_OPENAI_API_KEY=sk-proj-...
+
+# DeepSeek
+NEXT_PUBLIC_DEEPSEEK_API_KEY=sk-...
+
+# xAI (Elon Musk - Grok)
+NEXT_PUBLIC_XAI_API_KEY=xai-...
+```
+
+---
+
+## Firebase & Bulut Dağıtımı
+
+Uygulama **Firebase Hosting** (statik client) ve isteğe bağlı **Firebase Cloud Functions** (bulut proxy kasası) mimarisiyle çalışır.
+
+### 1. Statik Dağıtım (Hosting + Firestore Kuralları)
 
 ```sh
 npm run build
 firebase deploy --only firestore:rules,firestore:indexes,hosting --project dailyrota
 ```
 
-Kullanıcı bu görevde Firebase konsol ayarlarını kendisi üstlendi; sonraki ajan konsol üzerinde değişiklik yapmak yerine gereken ayarı açıkça tarif etmeli.
+* `lib/storage/firebase-config.ts` genel SDK yapılandırmasıdır (sunucu sırrı değildir).
+* Veri güvenliği `firestore.rules` ile sağlanır; her kullanıcı yalnızca kendi `workspaces/{uid}` belgesine erişebilir.
 
-## Veri ve güvenlik testleri
+### 2. Bulut Kasası Dağıtımı (Secret Manager + Cloud Functions)
+
+API anahtarlarını tarayıcıdan tamamen gizlemek istediğinde:
+
+1. Firebase projesini **Blaze (Kullandıkça Öde)** planına geçirin *(aylık ilk 2 milyon çağrı ücretsizdir)*.
+2. Anahtarları Secret Manager'a ekleyin:
+   ```sh
+   firebase functions:secrets:set GROQ_API_KEY
+   firebase functions:secrets:set OPENAI_API_KEY
+   firebase functions:secrets:set DEEPSEEK_API_KEY
+   firebase functions:secrets:set XAI_API_KEY
+   ```
+3. Fonksiyonları derleyip dağıtın:
+   ```sh
+   npm --prefix functions run build
+   firebase deploy --only functions,hosting --project dailyrota
+   ```
+4. `firebase.json` içerisindeki rewrite kuralı sayesinde istekler `dailyrota.web.app/api/assistant/chat` üzerinden aynı etki alanında (CORS'suz) çalışır.
+
+---
+
+## Testler ve Kalite Güvencesi
+
+Proje kapsamlı otomatik testlerle korunmaktadır:
 
 ```sh
+# Tüm birim testleri (150/150)
 npm test
-npm run typecheck
-npm run lint
-firebase emulators:exec --only firestore,auth --project demo-rota 'npm run test:firebase'
-```
 
-Firebase CLI ve Java 21+ gerekir. Bu makinede varsayılan Java 17 olduğu için emülatörü şu şekilde başlat:
+# Functions TypeScript kontrolü
+npm --prefix functions run build
 
-```sh
+# Firebase emülatör güvenlik ve kurallar testi (Java 21+)
 PATH=/opt/homebrew/opt/openjdk@21/bin:$PATH firebase emulators:exec --only firestore,auth --project demo-rota 'npm run test:firebase'
 ```
 
-Emülatör testleri üretim verilerine dokunmaz: ayrı kullanıcı erişimi, yetkisiz listeleme, yazım biçimi, aynı sürümden eşzamanlı yazma, çevrimdışı kontrolü, misafir/e-posta geçişi, ödeme ve geri alma sınanır. `scripts/check-firebase-auth.mjs` canlı Auth'u **tek geçici hesap oluşturup silerek** doğrular; e-posta göndermez, belge okumaz/yazmaz.
+- **Birim Testleri (`tests/`):** Çekirdek matematik/kuruş işlemleri, bileşik finans/harcama ayrıştırması, API zincir öncelik/fallback mantığı, Cloud Proxy yetkilendirmesi, ses adaptörleri ve SSR render testleri.
+- **Emülatör Testleri (`tests/firebase/`):** Ayrı kullanıcı izolasyonu, yetkisiz yazma engeli, eşzamanlı sürüm koruması ve çevrimdışı işlem güvenliği.
 
-## Ücretsiz asistan ve ses
+---
 
-Varsayılan Rota komut motoru istemcide çalışır; API anahtarı ve ücretli model gerektirmez. Türkçe günlük niyetleri kurallarla yorumlar; belirsiz istek işlem oluşturmaz. Genel amaçlı bir dil modeli olduğu iddia edilmez.
+## Mimari ve Dokümantasyon
 
-Profil → Asistan & ses bölümünde Ollama seçilerek kendi cihazındaki/ağındaki açık model kullanılabilir. Örnek model `qwen3:8b`; donanımına uygun bir model seçebilirsin. Model değiştirildiğinde finans/plan/ev katmanını yeniden yazmak gerekmez. Model önerileri aynı doğrulayıcıdan ve kullanıcı önizlemesinden geçer.
-
-Tarayıcı ses tanıması `tr-TR` ile çalışır; destek/izin/ağ durumu tarayıcıya bağlıdır. Bazı tarayıcılar sesi kendi servislerine gönderir. Metin alanı her zaman alternatif olarak sunulur. Yerel ses için Whisper.cpp sunucusunun `/inference` adresi yapılandırılabilir; kayıt mono 16 kHz WAV'a çevrilir. Sağlayıcı kurulumu için [docs/LOCAL_ASSISTANT.md](docs/LOCAL_ASSISTANT.md).
-
-## Sınırlar
-
-- Bulut okuma/yazma internet gerektirir; hata veya çevrimdışı durumunda yazım başarı sayılmaz. Misafir hesabı temizlenmiş tarayıcıdan geri getirilemez; e-posta hesabı veya yedek kullan.
-- Alan başına 3.000 kayıt, son 100 işlem ve 850 KB belge sınırı vardır. Kayıt dolduğunda açık hata verir; veriyi sessizce atmaz.
-- İçe aktarma mevcut alanı ve geçmişi değiştirir; sıfırlama tüm alanı boşaltır. İkisi de onay ister ve geri alınamaz.
-- Hedef ilerlemesi hesap bakiyesini değiştirmez. Araç/ev işlemleri kayıt ve hatırlatma takibidir; bankaya veya resmi kuruma otomatik işlem gönderilmez.
-- Garanti belgeleri bağlantı olarak tutulur; bu sürüm dosya barındırma servisi içermez.
-- Uygulama açıkken tarayıcı bildirimi, kapalıyken dış takvime ICS aktarımı kullanılır. Takvime aktarılan dosya canlı senkronizasyon değildir; değişikliklerde yeniden aktarılır.
-- Gerçek mikrofon/yerel model kurulumu cihaza bağlıdır. Otomatik testler ses protokolünü ve model adaptörünü sınar; gerçek mikrofon denemesi yapılmış gibi değerlendirilmemeli.
-
-## Mimari
-
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), katmanları, veri akışını, onay/geri alma kurallarını ve sağlayıcı değiştirmeyi açıklar.
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Katmanlar, motor mantığı ve veri akışı.
+* [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md): Güncel durum, ajan devri ve kullanıcı kararları.
+* [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md): Orijinal ürün vizyonu ve kapsamı.
+* [docs/LOCAL_ASSISTANT.md](docs/LOCAL_ASSISTANT.md): Yerel Ollama ve Whisper kurulum rehberi.

@@ -16,6 +16,7 @@ import {
   OllamaProvider,
   GeminiProvider,
   ChainAssistantProvider,
+  CloudProxyAssistantProvider,
 } from '@/lib/assistant/providers';
 import {
   loadFirebase,
@@ -463,6 +464,7 @@ export function useRota() {
         const isGemini = snapshot.settings.aiProvider === 'gemini';
         const isOllama = snapshot.settings.aiProvider === 'ollama';
         const isCustomChain = snapshot.settings.aiProvider === 'custom_chain';
+        const isCloudProxy = snapshot.settings.aiProvider === 'cloud_proxy';
         let plan: Plan;
         if (isGemini) {
           plan = await new GeminiProvider().interpret(text, snapshot, context);
@@ -470,6 +472,12 @@ export function useRota() {
           plan = await new OllamaProvider().interpret(text, snapshot, context);
         } else if (isCustomChain) {
           plan = await new ChainAssistantProvider().interpret(
+            text,
+            snapshot,
+            context,
+          );
+        } else if (isCloudProxy) {
+          plan = await new CloudProxyAssistantProvider().interpret(
             text,
             snapshot,
             context,

@@ -1,5 +1,7 @@
 # dependencies
-/node_modules
+node_modules/
+/functions/lib/
+/functions/.runtimeconfig.json
 /.pnp
 .pnp.*
 .yarn/*

@@ -79,7 +79,7 @@ export interface Settings {
   voiceReply: boolean;
   morningBriefing: boolean;
   notifications: boolean;
-  aiProvider: 'rules' | 'ollama' | 'gemini' | 'custom_chain';
+  aiProvider: 'rules' | 'ollama' | 'gemini' | 'custom_chain' | 'cloud_proxy';
   customApiChain: CustomApiEntry[];
   model: string;
   endpoint: string;

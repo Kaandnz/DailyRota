@@ -15,6 +15,7 @@ import {
   AlertCircle,
   LoaderCircle,
   Layers,
+  KeyRound,
 } from 'lucide-react';
 import { AccountPanel } from './account-panel';
 import { legacyState } from '@/lib/storage/firebase';
@@ -325,6 +326,11 @@ export function ProfileView({
                               label: 'Rota komut motoru · ücretsiz',
                             },
                             {
+                              value: 'cloud_proxy',
+                              label:
+                                'Bulut Kasası (Secret Manager) · Güvenli Sunucu Proxy',
+                            },
+                            {
                               value: 'gemini',
                               label:
                                 'Gemini Developer API · Ücretsiz (Firebase AI Logic)',
@@ -342,13 +348,15 @@ export function ProfileView({
                         />
                       </label>
                       <p className="helper-text">
-                        {settings.aiProvider === 'gemini'
-                          ? 'Firebase AI Logic üzerinden Google Gemini Developer API (Spark ücretsiz kota) kullanılır. Kodda API anahtarı saklanmaz, App Check ile korunur.'
-                          : settings.aiProvider === 'custom_chain'
-                            ? 'Farklı firmaların (Groq, OpenRouter, OpenAI, DeepSeek vb.) API anahtarlarını öncelik sırasına göre belirlersin. Birinci model yanıt vermezse otomatik olarak sıradakine geçer.'
-                            : settings.aiProvider === 'ollama'
-                              ? 'Kendi bilgisayarındaki yerel Ollama sunucusu kullanılır.'
-                              : 'Rota komut motoru Türkçe günlük işlemleri kurallarla anlar; genel amaçlı bir dil modeli değildir. API anahtarı veya harici servis gerektirmez.'}
+                        {settings.aiProvider === 'cloud_proxy'
+                          ? 'API anahtarların Google Cloud Secret Manager kasasında korunur. Tarayıcıya hiçbir anahtar indirilmez; sorular Firebase Cloud Function üzerinden güvenle yanıtlanır.'
+                          : settings.aiProvider === 'gemini'
+                            ? 'Firebase AI Logic üzerinden Google Gemini Developer API (Spark ücretsiz kota) kullanılır. Kodda API anahtarı saklanmaz, App Check ile korunur.'
+                            : settings.aiProvider === 'custom_chain'
+                              ? 'Farklı firmaların (Groq, OpenRouter, OpenAI, DeepSeek vb.) API modellerini öncelik sırasına göre belirlersin. Yerel anahtar yoksa otomatik olarak bulut kasasına başvurur.'
+                              : settings.aiProvider === 'ollama'
+                                ? 'Kendi bilgisayarındaki yerel Ollama sunucusu kullanılır.'
+                                : 'Rota komut motoru Türkçe günlük işlemleri kurallarla anlar; genel amaçlı bir dil modeli değildir. API anahtarı veya harici servis gerektirmez.'}
                       </p>
                       {settings.aiProvider === 'gemini' && (
                         <>
@@ -389,6 +397,30 @@ export function ProfileView({
                             </p>
                           </div>
                         </>
+                      )}
+                      {settings.aiProvider === 'cloud_proxy' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '16px',
+                            marginTop: '12px',
+                          }}
+                        >
+                          <div className="notice">
+                            <ShieldCheck size={20} />
+                            <p>
+                              <strong>Güvenli Sunucu Kasası Devrede:</strong> Tüm API anahtarları Google Cloud Secret Manager kasasında korunur. Tarayıcıya veya kod içerisine hiçbir anahtar indirilmez. Siteni ziyaret eden diğer kullanıcılar anahtarlarını asla göremez.
+                            </p>
+                          </div>
+
+                          <div className="notice">
+                            <KeyRound size={20} />
+                            <p>
+                              <strong>Desteklenen Sağlayıcılar:</strong> Firebase Function sunucusu üzerinde <code>GROQ_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>XAI_API_KEY</code> gibi anahtarlar Secret Manager&apos;a eklendiğinde otomatik olarak sırayla devreye girer.
+                            </p>
+                          </div>
+                        </div>
                       )}
                       {settings.aiProvider === 'custom_chain' && (
                         <div
