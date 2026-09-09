@@ -187,13 +187,27 @@ export function ProfileView({
                         <Choice
                           label="AI sağlayıcısı"
                           value={settings.aiProvider}
-                          onChange={(v) =>
-                            set('aiProvider', v as Settings['aiProvider'])
-                          }
+                          onChange={(v) => {
+                            const next = v as Settings['aiProvider'];
+                            set('aiProvider', next);
+                            if (next === 'gemini') {
+                              set('model', 'gemini-3.7-flash');
+                            } else if (
+                              next === 'ollama' &&
+                              settings.model?.toLowerCase().startsWith('gemini')
+                            ) {
+                              set('model', 'qwen3:8b');
+                            }
+                          }}
                           options={[
                             {
                               value: 'rules',
                               label: 'Rota komut motoru · ücretsiz',
+                            },
+                            {
+                              value: 'gemini',
+                              label:
+                                'Gemini Developer API · Ücretsiz (Firebase AI Logic)',
                             },
                             {
                               value: 'ollama',
@@ -203,11 +217,52 @@ export function ProfileView({
                         />
                       </label>
                       <p className="helper-text">
-                        Rota komut motoru Türkçe günlük işlemleri kurallarla
-                        anlar; genel amaçlı bir dil modeli değildir. API
-                        anahtarı veya ücretli servis gerektirmez. Belirsiz
-                        isteklerde işlem yapmak yerine açıklama ister.
+                        {settings.aiProvider === 'gemini'
+                          ? 'Firebase AI Logic üzerinden Google Gemini Developer API (Spark ücretsiz kota) kullanılır. Kodda API anahtarı saklanmaz, App Check ile korunur.'
+                          : settings.aiProvider === 'ollama'
+                            ? 'Kendi bilgisayarındaki yerel Ollama sunucusu kullanılır.'
+                            : 'Rota komut motoru Türkçe günlük işlemleri kurallarla anlar; genel amaçlı bir dil modeli değildir. API anahtarı veya harici servis gerektirmez.'}
                       </p>
+                      {settings.aiProvider === 'gemini' && (
+                        <>
+                          <div className="form-field">
+                            <span>Kullanılan model</span>
+                            <div
+                              className="status-badge active"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                padding: '10px 14px',
+                                borderRadius: '8px',
+                                fontSize: '13px',
+                                fontWeight: 600,
+                              }}
+                            >
+                              <Sparkles size={16} />
+                              Gemini 3.7 Flash · Sabit Model (Spark Ücretsiz)
+                            </div>
+                          </div>
+                          <div className="notice">
+                            <Sparkles size={20} />
+                            <p>
+                              <strong>Firebase Spark planı güvencesi:</strong>{' '}
+                              Ücretli kullanıma otomatik geçilmez. Firebase
+                              konsolunda yapacağın ayarlar:
+                              <br />
+                              1. AI Logic → Get started → Gemini Developer API
+                              kurulumunu tamamla.
+                              <br />
+                              2. App Check / reCAPTCHA Enterprise kaydını yapıp
+                              dailyrota alan adlarını tanımla.
+                              <br />
+                              3. AI Logic için App Check korumasını etkin tut.
+                              Özel notlar ve kimlik bilgileri Gemini’ye asla
+                              gönderilmez.
+                            </p>
+                          </div>
+                        </>
+                      )}
                       {settings.aiProvider === 'ollama' && (
                         <>
                           <label className="form-field">

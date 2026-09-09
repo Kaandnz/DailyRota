@@ -89,6 +89,13 @@ const weekdays = [
   'cuma',
   'cumartesi',
 ];
+export function lastBusinessDayOfMonth(year: number, month: number): string {
+  const lastDay = new Date(Date.UTC(year, month, 0));
+  const dow = lastDay.getUTCDay();
+  if (dow === 6) lastDay.setUTCDate(lastDay.getUTCDate() - 1);
+  else if (dow === 0) lastDay.setUTCDate(lastDay.getUTCDate() - 2);
+  return lastDay.toISOString().slice(0, 10);
+}
 export function parseDate(text: string, base = today()): string {
   const s = normalize(text);
   const iso = s.match(/\b\d{4}-\d{2}-\d{2}\b/);
@@ -106,6 +113,22 @@ export function parseDate(text: string, base = today()): string {
   if (/obur gun/.test(s)) return addDays(base, 2);
   if (/yarin/.test(s)) return addDays(base, 1);
   if (/dun\b/.test(s)) return addDays(base, -1);
+  if (/son\s*[iı][sş]\s*g[uü]n[uü]/.test(s)) {
+    const [y, m] = base.split('-').map(Number);
+    const lbd = lastBusinessDayOfMonth(y, m);
+    return lbd < base
+      ? lastBusinessDayOfMonth(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1)
+      : lbd;
+  }
+  if (/ayin\s+son\s+gunu/.test(s)) {
+    const [y, m] = base.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    return lastDay < base
+      ? new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 0))
+          .toISOString()
+          .slice(0, 10)
+      : lastDay;
+  }
   const monthDay = s.match(/ayin\s+(\d{1,2})/);
   if (monthDay) {
     const day = base.slice(0, 8) + monthDay[1].padStart(2, '0');

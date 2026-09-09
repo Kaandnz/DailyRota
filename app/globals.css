@@ -1070,6 +1070,23 @@ h1 {
   text-decoration: line-through;
   color: var(--muted-foreground);
 }
+.purchase-lines-list {
+  padding: 0 24px 14px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.purchase-line-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.purchase-line-item b {
+  color: var(--foreground);
+  font-weight: 500;
+}
 .panel-foot {
   display: flex;
   justify-content: space-between;

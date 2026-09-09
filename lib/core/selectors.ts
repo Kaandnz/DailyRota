@@ -22,8 +22,22 @@ export function finance(state: State, base = today()) {
     .reduce((sum, i) => sum + (i.amount || 0), 0);
   const byCategory: Record<string, number> = {};
   expenses.forEach((i) => {
-    const k = i.category || 'Diğer';
-    byCategory[k] = (byCategory[k] || 0) + (i.amount || 0);
+    if (i.purchaseLines && i.purchaseLines.length > 0) {
+      let linesTotal = 0;
+      for (const line of i.purchaseLines) {
+        const cat = line.category || 'Diğer';
+        byCategory[cat] = (byCategory[cat] || 0) + (line.amount || 0);
+        linesTotal += line.amount || 0;
+      }
+      const remainder = (i.amount || 0) - linesTotal;
+      if (remainder > 0) {
+        const remCat = 'Diğer';
+        byCategory[remCat] = (byCategory[remCat] || 0) + remainder;
+      }
+    } else {
+      const k = i.category || 'Diğer';
+      byCategory[k] = (byCategory[k] || 0) + (i.amount || 0);
+    }
   });
   return {
     expense,

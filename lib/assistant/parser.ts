@@ -5,6 +5,7 @@ import {
   type Context,
   type Item,
   type Operation,
+  type DraftDetails,
 } from '../core/types';
 import {
   today,
@@ -16,6 +17,7 @@ import {
   addMonths,
   money,
   weekStart,
+  lastBusinessDayOfMonth,
 } from '../core/date';
 import {
   briefing,
@@ -26,9 +28,19 @@ import {
 
 const knownCategories: Record<string, string> = {
   market: 'Market',
+  elma: 'Market',
+  meyve: 'Market',
+  sebze: 'Market',
+  süt: 'Market',
+  ekmek: 'Market',
+  peynir: 'Market',
+  yumurta: 'Market',
   yemek: 'Yemek',
   restoran: 'Yemek',
   kahve: 'Yemek',
+  sunger: 'Ev',
+  deterjan: 'Ev',
+  temizlik: 'Ev',
   yakit: 'Yakıt',
   benzin: 'Yakıt',
   motorin: 'Yakıt',
@@ -136,6 +148,779 @@ function matchItem(text: string, items: Item[], ctx: Context) {
     return scored[0].item;
   return undefined;
 }
+
+export function parsePurchaseFlow(
+  text: string,
+  s: string,
+  state: State,
+  context: Context,
+  base: string,
+  date?: string,
+): Plan | undefined {
+  if (!/(?:alisveris|harca|aldim|market)/.test(s)) return undefined;
+  if (
+    /(?:ne kadar|kadar para|en cok|gereksiz|karsilastir|gecen ay|harcamalarim|butce|kac|borc|borç|yakit|yakıt|benzin|mazot|kilometre|km|fatura|maas|maaş|transfer|havale|eft|kira|abone|aidat)/i.test(
+      text,
+    )
+  )
+    return undefined;
+
+  let statedTotal: number | undefined;
+  const totalMatch = text.match(
+    /(?:bugün\s+)?([\d.,]+)\s*(?:TL|lira|₺)\s*(?:'lik|lik|lık|lük|luk)?\s*(?:alışveriş|harcama|market\s+harcaması)/i,
+  );
+  if (totalMatch) {
+    statedTotal = parseAmount(`${totalMatch[1]} TL`);
+  }
+
+  const lines: {
+    title: string;
+    amount: number;
+    quantity?: number;
+    unit?: string;
+    category: string;
+  }[] = [];
+
+  const skipWords = new Set([
+    'alisveris',
+    'harcama',
+    'market',
+    'bugun',
+    'dun',
+    'yarin',
+    'aldim',
+    'yaptim',
+    'ettim',
+    'harcadim',
+    'alindi',
+    'odendi',
+    'tl',
+    'lira',
+    've',
+    'icin',
+    'kadar',
+    'tutarinda',
+    'dolar',
+    'euro',
+  ]);
+
+  // Pattern A: e.g. "100 TL elma", "100 TL'lik elma", "199 TL sünger"
+  const p1 =
+    /([\d.,]+)\s*(?:TL|lira|₺)(?:'lik|lik|lık|lük|luk)?\s+(?:(\d+(?:[.,]\d+)?)\s*(adet|paket|kilo|kg|litre|tane)?\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+(?:\s+[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+)?)/gi;
+  let m;
+  while ((m = p1.exec(text)) !== null) {
+    let rawTitle = m[4].trim();
+    rawTitle = rawTitle
+      .replace(
+        /\s+(?:aldım|yaptım|ettim|harcadım|aldik|alındı|aldık|alındı\.?)$/i,
+        '',
+      )
+      .trim();
+    const normTitle = normalize(rawTitle);
+    if (skipWords.has(normTitle) || normTitle.length < 2) continue;
+    const lineAmt = parseAmount(`${m[1]} TL`);
+    if (lineAmt && lineAmt > 0) {
+      lines.push({
+        title: titleCase(cleanProduct(rawTitle)),
+        amount: lineAmt,
+        quantity: m[2] ? Number(m[2].replace(',', '.')) : undefined,
+        unit: m[3] || undefined,
+        category: category(normalize(rawTitle)),
+      });
+    }
+  }
+
+  // Pattern B: e.g. "elma 100 TL, sünger 199 TL"
+  if (lines.length === 0) {
+    const p2 =
+      /(?:(\d+(?:[.,]\d+)?)\s*(adet|paket|kilo|kg|litre|tane)?\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+)\s+([\d.,]+)\s*(?:TL|lira|₺)/gi;
+    while ((m = p2.exec(text)) !== null) {
+      const rawTitle = m[3].trim();
+      const normTitle = normalize(rawTitle);
+      if (skipWords.has(normTitle) || normTitle.length < 2) continue;
+      const lineAmt = parseAmount(`${m[4]} TL`);
+      if (lineAmt && lineAmt > 0) {
+        lines.push({
+          title: titleCase(cleanProduct(rawTitle)),
+          amount: lineAmt,
+          quantity: m[1] ? Number(m[1].replace(',', '.')) : undefined,
+          unit: m[2] || undefined,
+          category: category(normalize(rawTitle)),
+        });
+      }
+    }
+  }
+
+  if (lines.length === 0) return undefined;
+  if (statedTotal === undefined && lines.length < 2) return undefined;
+
+  const linesTotal = lines.reduce((sum, l) => sum + l.amount, 0);
+  const totalAmount = statedTotal !== undefined ? statedTotal : linesTotal;
+
+  if (linesTotal > totalAmount) {
+    return {
+      reply: `Ürün tutarları toplamı (${money(linesTotal)}), belirtilen harcama toplamını (${money(totalAmount)}) aşıyor. Lütfen tutarları kontrol edip açıkla.`,
+      operations: [],
+      context,
+      recognized: false,
+      draftDetails: {
+        kind: 'purchase',
+        status: 'needs_clarification',
+        totalAmount,
+        lines,
+        unallocatedAmount: 0,
+        unallocatedCategory: 'Diğer',
+      },
+    };
+  }
+
+  // Check multiple matching stocks for ambiguity
+  for (const line of lines) {
+    const stockMatches = state.items.filter(
+      (i) =>
+        i.kind === 'stock' &&
+        normalize(i.title).includes(normalize(line.title)),
+    );
+    if (stockMatches.length > 1) {
+      return {
+        reply: `Birden fazla "${line.title}" stok kaydı bulundu (${stockMatches.map((x) => x.title).join(', ')}). Hangisini güncellemek istediğini açıkça belirt.`,
+        operations: [],
+        context,
+        recognized: false,
+        draftDetails: {
+          kind: 'purchase',
+          status: 'needs_clarification',
+          totalAmount,
+          lines,
+          unallocatedAmount: totalAmount - linesTotal,
+          unallocatedCategory: 'Diğer',
+        },
+      };
+    }
+  }
+
+  const unallocated = totalAmount - linesTotal;
+  const stamp = new Date().toISOString();
+  const ops: Operation[] = [];
+
+  // 1. Single expense with purchase lines
+  ops.push({
+    type: 'create',
+    item: {
+      kind: 'expense',
+      title: 'Alışveriş',
+      amount: totalAmount,
+      category: 'Market',
+      date: date || base,
+      purchaseLines: lines.map((l) => ({
+        title: l.title,
+        amount: l.amount,
+        category: l.category,
+        quantity: l.quantity,
+        unit: l.unit,
+      })),
+    },
+  });
+
+  const shoppingSummary: {
+    title: string;
+    action: 'complete' | 'create';
+    matchedId?: string;
+  }[] = [];
+  const stockSummary: {
+    title: string;
+    action: 'update' | 'create';
+    quantity?: number;
+    note?: string;
+    matchedId?: string;
+  }[] = [];
+
+  // 2. Shopping list items
+  for (const line of lines) {
+    const match = state.items.find(
+      (i) =>
+        i.kind === 'shopping' &&
+        !i.done &&
+        normalize(i.title) === normalize(line.title),
+    );
+    if (match) {
+      ops.push({ type: 'complete', id: match.id });
+      shoppingSummary.push({
+        title: line.title,
+        action: 'complete',
+        matchedId: match.id,
+      });
+    } else {
+      ops.push({
+        type: 'create',
+        item: {
+          kind: 'shopping',
+          title: line.title,
+          category: line.category,
+          quantity: line.quantity || 1,
+          unit: line.unit || 'adet',
+          price: line.amount,
+          done: true,
+          completedAt: stamp,
+        },
+      });
+      shoppingSummary.push({ title: line.title, action: 'create' });
+    }
+  }
+
+  // 3. Stock items
+  for (const line of lines) {
+    const match = state.items.find(
+      (i) => i.kind === 'stock' && normalize(i.title) === normalize(line.title),
+    );
+    if (match) {
+      if (line.quantity) {
+        ops.push({
+          type: 'update',
+          id: match.id,
+          changes: {
+            quantity: (match.quantity || 0) + line.quantity,
+            status: 'available',
+          },
+        });
+        stockSummary.push({
+          title: line.title,
+          action: 'update',
+          quantity: (match.quantity || 0) + line.quantity,
+          matchedId: match.id,
+        });
+      } else {
+        ops.push({
+          type: 'update',
+          id: match.id,
+          changes: { status: 'available' },
+        });
+        stockSummary.push({
+          title: line.title,
+          action: 'update',
+          note: 'Miktar bilinmiyor',
+          matchedId: match.id,
+        });
+      }
+    } else {
+      if (line.quantity) {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'stock',
+            title: line.title,
+            quantity: line.quantity,
+            unit: line.unit || 'adet',
+            status: 'available',
+            category: line.category,
+          },
+        });
+        stockSummary.push({
+          title: line.title,
+          action: 'create',
+          quantity: line.quantity,
+        });
+      } else {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'stock',
+            title: line.title,
+            status: 'available',
+            category: line.category,
+          },
+        });
+        stockSummary.push({
+          title: line.title,
+          action: 'create',
+          note: 'Miktar bilinmiyor',
+        });
+      }
+    }
+  }
+
+  let reply = `Finans: Bugüne tek alışveriş gideri: ${money(totalAmount)}\n`;
+  reply += `Ürün detayları: ${lines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
+  if (unallocated > 0) {
+    reply += `Açıklanmayan bölüm: ${money(unallocated)} — Diğer\n`;
+  }
+  reply +=
+    'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
+  reply += `Ev stoğu: ${lines.map((l) => l.title).join(' ve ')} güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek`;
+
+  const draftDetails: DraftDetails = {
+    kind: 'purchase',
+    status: 'ready',
+    totalAmount,
+    lines: lines.map((l) => ({
+      title: l.title,
+      amount: l.amount,
+      category: l.category,
+      quantity: l.quantity,
+      unit: l.unit,
+    })),
+    unallocatedAmount: unallocated,
+    unallocatedCategory: 'Diğer',
+    shoppingItems: shoppingSummary,
+    stockItems: stockSummary,
+  };
+
+  return {
+    reply,
+    operations: ops,
+    context: { ...context, topic: 'finance', lastProduct: lines.at(-1)?.title },
+    recognized: true,
+    draftDetails,
+  };
+}
+
+const bankKeywords = [
+  {
+    key: 'yapikredi',
+    name: 'Yapı Kredi',
+    pattern: /\byap[iı]\s*kred[iı](?:(?:de|da|ye|ya|e|a)?\b)?/i,
+  },
+  { key: 'akbank', name: 'Akbank', pattern: /\bakbank(?:(?:ta|te|a|e)?\b)?/i },
+  {
+    key: 'garanti',
+    name: 'Garanti BBVA',
+    pattern: /\bgaranti(?:\s*bbva)?(?:(?:da|de|ya|ye|a|e)?\b)?/i,
+  },
+  {
+    key: 'isbank',
+    name: 'İş Bankası',
+    pattern: /\bi[sş]\s*bankas[iı](?:(?:nda|nde|na|ne)?\b)?/i,
+  },
+  {
+    key: 'ziraat',
+    name: 'Ziraat Bankası',
+    pattern: /\bziraat(?:\s*bankas[iı])?(?:(?:ta|te|a|e)?\b)?/i,
+  },
+  {
+    key: 'vakifbank',
+    name: 'VakıfBank',
+    pattern: /\bvak[iı]f(?:bank)?(?:(?:ta|te|a|e)?\b)?/i,
+  },
+  {
+    key: 'halkbank',
+    name: 'Halkbank',
+    pattern: /\bhalk(?:bank)?(?:(?:ta|te|a|e)?\b)?/i,
+  },
+  { key: 'enpara', name: 'Enpara', pattern: /\benpara(?:(?:da|de|ya|ye)?\b)?/i },
+  {
+    key: 'qnb',
+    name: 'QNB Finansbank',
+    pattern: /\b(?:qnb|finansbank)(?:(?:da|de)?\b)?/i,
+  },
+  {
+    key: 'denizbank',
+    name: 'DenizBank',
+    pattern: /\bdeniz(?:bank)?(?:(?:te|ta)?\b)?/i,
+  },
+  { key: 'teb', name: 'TEB', pattern: /\bteb(?:(?:de|da)?\b)?/i },
+  { key: 'ing', name: 'ING', pattern: /\bing(?:(?:\s*bank)?(?:de|da)?\b)?/i },
+  {
+    key: 'kuveytturk',
+    name: 'Kuveyt Türk',
+    pattern: /\bkuveyt\s*t[uü]rk(?:(?:te|ta)?\b)?/i,
+  },
+  {
+    key: 'fibabanka',
+    name: 'Fibabanka',
+    pattern: /\bfibabanka(?:(?:da|de)?\b)?/i,
+  },
+  { key: 'papara', name: 'Papara', pattern: /\bpapara(?:(?:da|de)?\b)?/i },
+  { key: 'tosla', name: 'Tosla', pattern: /\btosla(?:(?:da|de)?\b)?/i },
+  { key: 'nakit', name: 'Nakit', pattern: /\bnakit(?:(?:te|ta)?\b)?/i },
+];
+
+const bankPatternNames =
+  'yap[iı]\\s*kred[iı]|akbank|garanti(?:\\s*bbva)?|i[sş]\\s*bankas[iı]|ziraat(?:\\s*bankas[iı])?|vak[iı]f(?:bank)?|halk(?:bank)?|enpara|qnb|finansbank|deniz(?:bank)?|teb|ing|kuveyt\\s*t[uü]rk|fibabanka|papara|tosla|nakit';
+
+const billKeywords = [
+  {
+    key: 'telefon',
+    title: 'Telefon faturası',
+    category: 'Faturalar',
+    pattern: /\btelefon(?:\s*faturas[iı]|\s*faturam)?\b/i,
+  },
+  {
+    key: 'internet',
+    title: 'İnternet faturası',
+    category: 'Faturalar',
+    pattern: /\binternet(?:\s*faturas[iı]|\s*faturam)?\b/i,
+  },
+  {
+    key: 'elektrik',
+    title: 'Elektrik faturası',
+    category: 'Faturalar',
+    pattern: /\belektrik(?:\s*faturas[iı]|\s*faturam)?\b/i,
+  },
+  {
+    key: 'su',
+    title: 'Su faturası',
+    category: 'Faturalar',
+    pattern: /\bsu(?:\s*faturas[iı]|\s*faturam)?\b/i,
+  },
+  {
+    key: 'dogalgaz',
+    title: 'Doğalgaz faturası',
+    category: 'Faturalar',
+    pattern: /\b(?:do[gğ]algaz|gaz)(?:\s*faturas[iı]|\s*faturam)?\b/i,
+  },
+  {
+    key: 'kira',
+    title: 'Ev kirası',
+    category: 'Ev',
+    pattern: /\b(?:ev\s*)?kiras?[iı]?(?:m)?\b/i,
+  },
+  {
+    key: 'aidat',
+    title: 'Apartman aidatı',
+    category: 'Ev',
+    pattern: /\b(?:apartman\s*)?aidat(?:[iı]m)?\b/i,
+  },
+  {
+    key: 'netflix',
+    title: 'Netflix',
+    category: 'Abonelik',
+    pattern: /\bnetflix\b/i,
+  },
+  {
+    key: 'spotify',
+    title: 'Spotify',
+    category: 'Abonelik',
+    pattern: /\bspotify\b/i,
+  },
+  {
+    key: 'youtube',
+    title: 'YouTube Premium',
+    category: 'Abonelik',
+    pattern: /\byoutube(?:\s*premium)?\b/i,
+  },
+];
+
+function parseAmountValue(str: string): number | undefined {
+  if (!str) return undefined;
+  let cleaned = str.trim().replace(/\s+/g, '');
+  cleaned = cleaned.replace(/tl|lira|₺/gi, '');
+  const binMatch = str.match(/(\d+(?:[.,]\d+)?)\s*bin/i);
+  if (binMatch) {
+    const n = Number(binMatch[1].replace(',', '.'));
+    if (Number.isFinite(n) && n > 0) return Math.round(n * 1000 * 100);
+  }
+  if (cleaned.includes(','))
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) cleaned = cleaned.replace(/\./g, '');
+  const num = Math.round(Number(cleaned) * 100);
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+}
+
+export function parseFinancialSetupFlow(
+  raw: string,
+  s: string,
+  state: State,
+  context: Context,
+  base: string,
+  date?: string,
+): Plan | undefined {
+  if (
+    /(?:ne kadar|kadar para|kac para|en cok|karsilastir|durum|goster|ozet|liste)/i.test(
+      s,
+    )
+  ) {
+    return undefined;
+  }
+
+  const ops: Operation[] = [];
+  const explanations: string[] = [];
+  const consumedRanges: [number, number][] = [];
+
+  function isConsumed(start: number, end: number) {
+    return consumedRanges.some(
+      ([cs, ce]) => Math.max(start, cs) < Math.min(end, ce),
+    );
+  }
+  function markConsumed(start: number, end: number) {
+    consumedRanges.push([start, end]);
+  }
+
+  // 1. Credit card debts & loans
+  const debtPattern = new RegExp(
+    `(?:\\b(${bankPatternNames})\\s+)?\\b(?:kred[iı]+(?:\\s*kart[iı]?(?:na|ma|a|e|inda|inde)?)|kart[iı]?(?:na|ma|a|e|inda|inde)?)\\s+([\\d.,]+(?:\\s*bin)?)\\s*(?:tl|lira|₺)?\\s*(?:borcluyum|borcum\\s*var|borcu)`,
+    'gi',
+  );
+
+  let dMatch: RegExpExecArray | null;
+  while ((dMatch = debtPattern.exec(s)) !== null) {
+    const fullMatch = dMatch[0];
+    const bankPrefix = dMatch[1] ? dMatch[1].trim() : '';
+    const amtStr = dMatch[2];
+    const amt = parseAmountValue(amtStr);
+
+    let bankName = '';
+    if (bankPrefix) {
+      for (const b of bankKeywords) {
+        if (b.pattern.test(bankPrefix)) {
+          bankName = b.name;
+          break;
+        }
+      }
+    }
+    const title = bankName ? `${bankName} Kredi Kartı` : 'Kredi Kartı';
+    if (amt) {
+      const existing = state.items.find(
+        (i) =>
+          i.kind === 'debt' &&
+          !i.done &&
+          normalize(i.title).includes(normalize(title)),
+      );
+      if (existing) {
+        ops.push({ type: 'update', id: existing.id, changes: { amount: amt } });
+      } else {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'debt',
+            title,
+            amount: amt,
+            status: 'payable',
+            category: bankName ? 'Kredi Kartı' : 'Diğer',
+            date: base,
+          },
+        });
+      }
+      explanations.push(`${title}: ${money(amt)} borç`);
+      markConsumed(dMatch.index, dMatch.index + fullMatch.length);
+    }
+  }
+
+  // Standalone personal debts
+  const personalDebtPattern =
+    /\b([a-zçğıöşü]+)['’]?(?:e|a|ye|ya)\s+([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?\s*(?:borcluyum|borcum\s*var)/gi;
+  let pdMatch: RegExpExecArray | null;
+  while ((pdMatch = personalDebtPattern.exec(s)) !== null) {
+    if (isConsumed(pdMatch.index, pdMatch.index + pdMatch[0].length)) continue;
+    const person = pdMatch[1];
+    if (['kredi', 'kart', 'karta', 'hesabima'].includes(person)) continue;
+    const amt = parseAmountValue(pdMatch[2]);
+    if (amt) {
+      const title = titleCase(person);
+      const existing = state.items.find(
+        (i) =>
+          i.kind === 'debt' &&
+          !i.done &&
+          normalize(i.title) === normalize(title),
+      );
+      if (existing) {
+        ops.push({ type: 'update', id: existing.id, changes: { amount: amt } });
+      } else {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'debt',
+            title,
+            amount: amt,
+            status: 'payable',
+            category: 'Diğer',
+            date: base,
+          },
+        });
+      }
+      explanations.push(`${title}: ${money(amt)} borç`);
+      markConsumed(pdMatch.index, pdMatch.index + pdMatch[0].length);
+    }
+  }
+
+  // 2. Bank Accounts
+  for (const b of bankKeywords) {
+    const bankMatches = [...s.matchAll(new RegExp(b.pattern.source, 'gi'))];
+    for (const bm of bankMatches) {
+      const idx = bm.index ?? 0;
+      if (isConsumed(idx, idx + bm[0].length)) continue;
+
+      const afterText = s.slice(idx + bm[0].length, idx + bm[0].length + 60);
+      const amtMatch = afterText.match(
+        /^\s*(?:hesab[iı]mda\s+)?(?:bakiyem\s+)?([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?(?:\s*var|\s*param\s*var|\s*bakiye)?/i,
+      );
+      if (amtMatch) {
+        const amt = parseAmountValue(amtMatch[1]);
+        if (amt) {
+          const existing = state.items.find(
+            (i) =>
+              i.kind === 'account' &&
+              normalize(i.title).includes(normalize(b.name)),
+          );
+          if (existing) {
+            ops.push({
+              type: 'update',
+              id: existing.id,
+              changes: { balance: amt },
+            });
+          } else {
+            ops.push({
+              type: 'create',
+              item: {
+                kind: 'account',
+                title: b.name,
+                balance: amt,
+                category: 'Banka',
+              },
+            });
+          }
+          explanations.push(`${b.name} hesabı: ${money(amt)} bakiye`);
+          markConsumed(idx, idx + bm[0].length + amtMatch[0].length);
+        }
+      }
+    }
+  }
+
+  // 3. Salary / Income
+  if (/maas|gelir/i.test(s) && /her\s*ay|yatiyor|hesabima/i.test(s)) {
+    const isLastBusinessDay = /son\s*[iı][sş]\s*g[uü]n[uü]/i.test(s);
+    const dayMatch = s.match(/her\s*ay[iı]n\s*(\d{1,2})/i);
+    const salaryAmtMatch = s.match(
+      /maas[iı]m\s*([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?/i,
+    );
+    const salaryAmt = salaryAmtMatch
+      ? parseAmountValue(salaryAmtMatch[1])
+      : undefined;
+
+    const [yearStr, monthStr] = base.split('-');
+    let salaryDate = base;
+    if (isLastBusinessDay) {
+      salaryDate = lastBusinessDayOfMonth(Number(yearStr), Number(monthStr));
+    } else if (dayMatch) {
+      salaryDate = `${base.slice(0, 8)}${dayMatch[1].padStart(2, '0')}`;
+    }
+
+    if (salaryAmt) {
+      const existing = state.items.find(
+        (i) =>
+          i.kind === 'income' &&
+          normalize(i.title).includes('maas') &&
+          i.repeat === 'monthly',
+      );
+      if (existing) {
+        ops.push({
+          type: 'update',
+          id: existing.id,
+          changes: { amount: salaryAmt, date: salaryDate },
+        });
+      } else {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'income',
+            title: 'Maaş',
+            amount: salaryAmt,
+            date: salaryDate,
+            repeat: 'monthly',
+            category: 'Maaş',
+          },
+        });
+      }
+      explanations.push(`Maaş: ${money(salaryAmt)} (aylık düzenli gelir)`);
+    } else {
+      const existing = state.items.find(
+        (i) =>
+          (i.kind === 'event' || i.kind === 'task') &&
+          normalize(i.title).includes('maas'),
+      );
+      if (existing) {
+        ops.push({
+          type: 'update',
+          id: existing.id,
+          changes: { date: salaryDate, repeat: 'monthly' },
+        });
+      } else {
+        ops.push({
+          type: 'create',
+          item: {
+            kind: 'event',
+            title: 'Maaş günü',
+            date: salaryDate,
+            repeat: 'monthly',
+            category: 'Maaş',
+            reminder: 1440,
+          },
+        });
+      }
+      explanations.push(
+        `Maaş günü hatırlatması: ${salaryDate} (${isLastBusinessDay ? 'ayın son iş günü' : 'aylık'})`,
+      );
+    }
+  }
+
+  // 4. Bills (Faturalar)
+  for (const bill of billKeywords) {
+    const billMatch = s.match(
+      new RegExp(
+        `${bill.pattern.source}\\s*[:=-]?\\s*([\\d.,]+(?:\\s*bin)?)\\s*(?:tl|lira|₺)?`,
+        'i',
+      ),
+    );
+    if (billMatch) {
+      const matchIdx = billMatch.index ?? 0;
+      if (isConsumed(matchIdx, matchIdx + billMatch[0].length)) continue;
+      const amt = parseAmountValue(billMatch[1]);
+      if (amt) {
+        const existing = state.items.find(
+          (i) =>
+            ['bill', 'subscription'].includes(i.kind) &&
+            !i.done &&
+            normalize(i.title).includes(normalize(bill.title)),
+        );
+        if (existing) {
+          ops.push({
+            type: 'update',
+            id: existing.id,
+            changes: { amount: amt },
+          });
+        } else {
+          ops.push({
+            type: 'create',
+            item: {
+              kind: bill.category === 'Abonelik' ? 'subscription' : 'bill',
+              title: bill.title,
+              amount: amt,
+              category: bill.category,
+              repeat: 'monthly',
+              date: base,
+              reminder: 1440,
+            },
+          });
+        }
+        explanations.push(`${bill.title}: ${money(amt)}`);
+        markConsumed(matchIdx, matchIdx + billMatch[0].length);
+      }
+    }
+  }
+
+  const hasAccount = ops.some(
+    (o) =>
+      (o.type === 'create' && o.item.kind === 'account') ||
+      (o.type === 'update' &&
+        state.items.find((i) => i.id === o.id)?.kind === 'account'),
+  );
+
+  if (ops.length === 0) return undefined;
+  if (!hasAccount && ops.length < 2) return undefined;
+
+  const reply = `Finansal durumun ayrıştırıldı:\n${explanations.map((e) => '• ' + e).join('\n')}\nİşlemler onay bekliyor.`;
+
+  return {
+    reply,
+    operations: ops,
+    context: { ...context, topic: 'finance' },
+    recognized: true,
+    draftDetails: {
+      kind: 'financial_setup',
+      status: 'ready',
+    },
+  };
+}
+
 export function parseCommand(
   raw: string,
   state: State,
@@ -149,7 +934,14 @@ export function parseCommand(
     operations: Operation[] = [],
     ctx: Context = context,
     recognized = true,
-  ): Plan => ({ reply, operations, context: ctx, recognized });
+    draftDetails?: DraftDetails,
+  ): Plan => ({
+    reply,
+    operations,
+    context: ctx,
+    recognized,
+    ...(draftDetails ? { draftDetails } : {}),
+  });
   if (!text || text.length > 3000)
     return answer(
       'Komutunu 1–3.000 karakter arasında yaz.',
@@ -161,6 +953,19 @@ export function parseCommand(
   const time = parseTime(text);
   const amount = parseAmount(text);
   const items = state.items;
+
+  const purchasePlan = parsePurchaseFlow(text, s, state, context, base, date);
+  if (purchasePlan) return purchasePlan;
+
+  const financialSetupPlan = parseFinancialSetupFlow(
+    text,
+    s,
+    state,
+    context,
+    base,
+    date,
+  );
+  if (financialSetupPlan) return financialSetupPlan;
   if (/(?:bugun|sabah).*(?:neler var|ne var|ne yapmam|ozet|brifing)/.test(s))
     return answer(briefing(state, base), [], { ...context, topic: 'plan' });
   if (/(?:bugun|aksam).*(?:ne yaptim|neler yaptim|neler tamamladim)/.test(s)) {

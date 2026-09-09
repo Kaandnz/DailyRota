@@ -265,7 +265,7 @@ export function Row({
                   ? `${item.completedDates?.length || 0} gün tamamlandı`
                   : item.kind === 'note'
                     ? (item.notes || 'Notunu düzenle').slice(0, 90)
-                    : `${item.category || labels[item.kind]}${item.date ? ' · ' + dateLabel(item.date) : ''}${item.time ? ' · ' + item.time : ''}${item.repeat && item.repeat !== 'none' ? ' · Tekrarlı' : ''}`}
+                    : `${item.category || labels[item.kind]}${item.purchaseLines?.length ? ` · ${item.purchaseLines.length} kalem` : ''}${item.date ? ' · ' + dateLabel(item.date) : ''}${item.time ? ' · ' + item.time : ''}${item.repeat && item.repeat !== 'none' ? ' · Tekrarlı' : ''}`}
         </span>
       </button>
       <div className="row-end">
@@ -341,6 +341,20 @@ export function Records({
       {items.map((i) => (
         <div key={i.id}>
           <Row item={i} props={props} />
+          {i.purchaseLines?.length ? (
+            <div className="purchase-lines-list">
+              {i.purchaseLines.map((pl, idx) => (
+                <div key={pl.id || idx} className="purchase-line-item">
+                  <span>
+                    {pl.title}
+                    {pl.quantity ? ` (${pl.quantity} ${pl.unit || 'adet'})` : ''}
+                    <span className="opacity-75"> · {pl.category || 'Diğer'}</span>
+                  </span>
+                  <b>{money(pl.amount)}</b>
+                </div>
+              ))}
+            </div>
+          ) : null}
           {i.subtasks?.length ? (
             <div className="subtasks">
               {i.subtasks.map((s) => (

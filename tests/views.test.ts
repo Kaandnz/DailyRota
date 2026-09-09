@@ -95,6 +95,7 @@ for (const state of [demoState(), emptyState()])
         busy: false,
         pending: null,
         setPending: noop,
+        updatePendingLine: noop,
         reply: '',
         setReply: noop,
         user: { id: 'test', name: '', email: '', anonymous: true },

@@ -1,6 +1,6 @@
 # Rota — proje durumu ve ajan devri
 
-Son güncelleme: **8 Eylül 2026**. Durum: **Firebase üzerinde yayınlandı; ürün, veri ve yayın kontrolleri geçti.**
+Son güncelleme: **9 Eylül 2026**. Durum: **Bileşik finansal durum ve hesap/borç/fatura/maaş ayrıştırma (parseFinancialSetupFlow), Gemini & Ollama entegrasyonu ve 131/131 test doğrulaması tamamlandı.**
 
 ## Nereden devam edilmeli?
 
@@ -18,6 +18,7 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 - Kullanıcı açıkça **Firebase adresini kullanmaya devam et** dedi. Yeni Sites yayını oluşturma; `.openai/hosting.json` eski Sites kaydını korur.
 - Kullanıcı **“ayarları ben yaparım sen kodu yap”** dedi. Konsol ayarlarını değiştirme; gerekiyorsa ne yapması gerektiğini tarif et. Anonymous ve Email/Password yöntemleri kullanıcı tarafından etkinleştirildi ve canlı SDK ile doğrulandı.
+- Ücretsiz Firebase AI Logic üzerinden Gemini Developer API (`gemini-3.7-flash`) sabit model olarak kilitlendi; Spark planında kalınacak, ücretli plana otomatik geçilmeyecek. App Check reCAPTCHA Enterprise (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) ile korunur.
 - Alt ajan kullanılması istenmedi. Alt ajan başlatma.
 - Para kuruş tamsayısı, tarihler Europe/Istanbul; gerçek alana otomatik örnek veri karıştırma. Model doğrudan veritabanı yazamaz.
 
@@ -25,9 +26,22 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 - Beş ana alan: Ana Sayfa, Finans, Plan, Ev, Profil. Mobil alt navigasyon, ortak sesli/yazılı komut alanı ve mikrofon.
 - Gelir/gider, hesap/transfer, aylık/kategori bütçesi, fatura/taksit/abonelik, borç/alacak ve birikim hedefleri.
+- **Bileşik Finansal Durum ve Çoklu Hesap/Borç/Fatura Ayrıştırma (`parseFinancialSetupFlow`):** Kullanıcı tek bir konuşma metninde (ör: *"banka hesabimda yapikredide 51000 tl var akbankta 14000 tl akbank kredii kartina 13000 tl borcluyum maasim her ayin son is gunu icinde yatiyor telefon faturam 500 tl internet 900"*) yazdığında:
+  - Banka hesapları bakiyeleriyle (`Yapı Kredi` 51.000 TL, `Akbank` 14.000 TL) ayrıştırılır; mevcut hesap varsa bakiye güncellenir, yoksa yeni hesap açılır.
+  - Kredi kartı ve kişisel borçlar (`Akbank Kredi Kartı` 13.000 TL) ayrıştırılır; borçlu olunan tutarlar kuruş tamsayısı olarak atanır.
+  - Maaş ve düzenli gelirler: ayın son iş günü Europe/Istanbul takvimine (`lastBusinessDayOfMonth`) göre otomatik hesaplanır (ör: `2026-09-30`), tutar belirtilmediğinde aylık tekrarlı maaş günü hatırlatıcısı/etkinliği oluşturulur, tutar belirtildiğinde düzenli gelir kaydı açılır.
+  - Faturalar: `telefon 500 tl`, `internet 900`, `kira 15000`, `aidat 750` gibi ifadelerdeki tutarlar TL/kuruş cinsinden okunur ve aylık tekrarlı fatura olarak eklenir/güncellenir.
+  - Tüm işlemler tek bir atomik eylem grubu ve `financial_setup` taslağı olarak önizleme kartında sunulur; kullanıcı tek tıkla veya sesle onaylayabilir ya da tek adımda geri alabilir.
+- **Alışveriş Kalemleri (`purchaseLines`):** Gider kayıtlarına bağlı alt ürün kalemleri (başlık, kuruş tutar, kategori, miktar, birim).
+- **Kategori Dağılımı ve Artan Tutar:** `finance()` seçicisi kalemleri kategorilerine dağıtır; açıklanmayan fark otomatik "Diğer" kategorisine yazılır. Toplam harcama kuruşu kuruşuna kategori toplamına eşittir.
+- **Bileşik Alışveriş Akışı ve Taslak Önizleme:** “Bugün 1.000 TL alışveriş yaptım. 100 TL elma, 199 TL sünger aldım.” komutunda: Finans tek gider (1.000 TL), ürün detayları (Elma 100 TL, Sünger 199 TL), açıklanmayan bölüm (701 TL — Diğer), alışveriş listesi (alındı/eklendi), ev stoğu (“Miktar bilinmiyor”) tek onay kartında düzenlenebilir girdilerle sunulur.
+- **Anlık Sesli/Yazılı Düzeltme:** Onay bekleyen taslakta “Sünger 199 değil, 149 TL” komutu kalemi 149 TL yapar, açıklanmayan tutarı 751 TL'ye çıkarır, 1.000 TL toplamı korur.
+- **Bütçe Aşımı ve Çoklu Eşleşme Güvenliği:** Kalem toplamı harcamayı aştığında veya stokta birden fazla sünger eşleştiğinde mutasyon durdurulur ve kullanıcıdan açıklama istenir.
+- **Çoklu Eylem Grubu ve Atomik Geri Alma:** Finans, alışveriş listesi ve ev stoğu tek bir atomik eylem grubu olarak onaylanır; `undo()` ile tek adımda tümüyle geri alınır.
+- **Firebase AI Logic / Gemini Provider:** `@firebase/ai` ile `GoogleAIBackend` (`gemini-3.7-flash` sabit model) entegre edildi. Kullanıcı arayüzünden model giriş alanı kaldırılarak model sabitlendi. reCAPTCHA Enterprise App Check Site Key (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) yapılandırıldı. Gizlilik korumalı istem (not içerikleri/e-postalar modele gönderilmez), JSON çıktı doğrulama (`applyOperations`), 429 kota limiti ve App Check hata yakalama. Profil ayarlarında konsol adımları belgelendi.
 - Görev/randevu/özel gün, takvim, alt görev, tekrar, günlük/haftalık plan önerisi, alışkanlık, hedef, not ve günlük özetler.
 - Alışveriş miktarı/fiyatı/kategorisi/önceliği, stok, bakım/tamir, envanter/garanti bağlantıları, araç giderleri/kilometre ve araçla bağlı planlar.
-- Ücretsiz Türkçe kurallar, isteğe bağlı Ollama, tarayıcı Türkçe ses tanıma, yerel Whisper adaptörü, açılıp kapatılan sesli yanıt.
+- Ücretsiz Türkçe kurallar, isteğe bağlı Ollama, isteğe bağlı Gemini, tarayıcı Türkçe ses tanıma, yerel Whisper adaptörü, açılıp kapatılan sesli yanıt.
 - Kritik/çoklu işlem önizlemesi, onay, son 100 değişiklik ve geri alma. Ödeme ile ilgili gider/gelir atomik kaydedilir.
 - Kullanıcıya özel Firebase Auth + Firestore kalıcı kayıtları; misafiri e-posta hesabına bağlama, giriş/çıkış, parola yenileme.
 - Eşzamanlı sekmelerde sürüm denetimi, hesap değişiminde eski işlemleri engelleme, başarısız yazıma başarı dememe.
@@ -36,7 +50,28 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 ## Son doğrulama kanıtı
 
-- **114/114 test geçti:** çekirdek işlemler, verilen Türkçe örnekler, bir günlük kabul akışı, tüm modül yüzeylerinin boş/dolu SSR çıktısı, ses/model adaptörü ve WebMCP sözleşmesi.
+- **131/131 test geçti (`npm test`):**
+  - Çekirdek işlemler, verilen Türkçe örnekler, tam günlük akış.
+  - Bileşik finansal durum ve hesap/borç/fatura/maaş ayrıştırma testleri (`tests/financial-setup.test.ts`):
+    - `lastBusinessDayOfMonth` hafta sonuna denk gelen aylarda Cuma gününe doğru kaydırma doğrulaması.
+    - Çoklu banka hesabı, kredi kartı borcu, son iş günü maaş hatırlatıcısı ve faturaların tam ayrıştırması.
+    - Mevcut hesap bakiyesini mükerrer açmadan güncelleme doğrulaması.
+    - Tutarı belirtilen maaşın aylık tekrarlı gelir (`income`) olarak kaydedilmesi.
+    - Tekil banka hesabı bildirimlerinin `account` türüne eşlenmesi.
+    - Gemini sistem isteminde bileşik finansal durum yönergelerinin varlığı.
+  - Bileşik alışveriş akışı: 1.000 TL toplam, 100 TL Elma, 199 TL Sünger, 701 TL Diğer.
+  - Kategori toplamının harcama tutarına kuruşu kuruşuna eşitliği.
+  - Bütçe aşan kalemlerde açıklama isteme ve mutasyon engeli.
+  - Birden fazla stok eşleşmesinde belirsizlik uyarısı.
+  - Taslak içi düzeltme: “Sünger 199 değil, 149 TL” -> 149 TL ve 751 TL Diğer.
+  - Doğrulama kuralları: `validateItem` ve `applyOperations` ile kalem toplamı aşımı engeli, pozitif kuruş tutarı zorunluluğu.
+  - Model gizlilik koruması ve istem yapısı.
+  - GeminiProvider: geçerli JSON yanıttan işlem üretimi, HTTP 429 kota limiti dostça Türkçe hata eşlemesi, App Check / izin hatası eşlemesi, ağ hatası eşlemesi.
+  - Tüm modül yüzeylerinin SSR render testleri, ses adaptörleri ve WebMCP sözleşmesi.
+- **`npm run typecheck` (tsc) sıfır hata ile geçti.**
+- **`npm run lint` (oxlint) sıfır hata, sıfır uyarı ile geçti.**
+- **`npm run build` (vinext) başarıyla tamamlandı; `/` statik export edildi.**
+
 - **10/10 Firebase emülatör testi geçti:** ayrı kullanıcı erişimi, listeleme/yazım biçimi/sürüm kuralları, eşzamanlı yazma, misafir hesabını koruyarak e-posta kaydı, çevrimdışı koruma, ödeme/geri alma.
 - `npm run typecheck`, `npm run lint`, `git diff --check` geçti.
 - Son kaynaklarla `npm run build` geçti; `/` statik export edildi. Prerender geçici yerel port için sandbox dışı izin gerektirdi.

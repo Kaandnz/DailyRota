@@ -27,7 +27,7 @@ import {
   type Operation,
   type ItemChanges,
 } from '@/lib/core/types';
-import { today } from '@/lib/core/date';
+import { today, money } from '@/lib/core/date';
 export function Choice({
   value,
   onChange,
@@ -374,6 +374,58 @@ export function RecordForm({
                   kind !== 'inventory',
                   { min: 0.01, step: 0.01 },
                 )}
+              {initial?.purchaseLines && initial.purchaseLines.length > 0 && (
+                <div
+                  className="full"
+                  style={{
+                    background: '#f8fafc',
+                    padding: '12px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      marginBottom: '6px',
+                      color: '#1e293b',
+                    }}
+                  >
+                    Alışveriş Kalemleri ({initial.purchaseLines.length} ürün)
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                      fontSize: '12px',
+                      color: '#64748b',
+                    }}
+                  >
+                    {initial.purchaseLines.map((pl, idx) => (
+                      <div
+                        key={pl.id || idx}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <span>
+                          {pl.title}
+                          {pl.quantity
+                            ? ` (${pl.quantity} ${pl.unit || 'adet'})`
+                            : ''}{' '}
+                          · {pl.category || 'Diğer'}
+                        </span>
+                        <span style={{ fontWeight: 500, color: '#0f172a' }}>
+                          {money(pl.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {kind === 'account' &&
                 field('balance', 'Başlangıç bakiyesi (TL)', 'number', true, {
                   step: 0.01,

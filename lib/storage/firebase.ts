@@ -27,12 +27,33 @@ import {
   type ActionRequest,
   ActionError,
 } from '../core/actions';
-const app =
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+} from 'firebase/app-check';
+export const app =
   getApps().find((a) => a.name === 'rota') ||
   initializeApp(firebaseConfig, 'rota');
 export const auth = getAuth(app);
 auth.languageCode = 'tr';
 export const db = getFirestore(app);
+let appCheckStarted = false;
+export function initAppCheck() {
+  if (typeof window === 'undefined' || appCheckStarted) return;
+  if (firebaseConfig.appCheckSiteKey) {
+    try {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(
+          firebaseConfig.appCheckSiteKey,
+        ),
+        isTokenAutoRefreshEnabled: true,
+      });
+      appCheckStarted = true;
+    } catch {
+      /* App Check initialization */
+    }
+  }
+}
 export interface RotaUser {
   id: string;
   name: string;

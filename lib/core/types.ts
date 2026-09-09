@@ -20,6 +20,14 @@ export const kinds = [
 export type Kind = (typeof kinds)[number];
 export type Repeat = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 export type Priority = 'low' | 'normal' | 'high';
+export interface PurchaseLine {
+  id?: string;
+  title: string;
+  amount: number;
+  category?: string;
+  quantity?: number;
+  unit?: string;
+}
 export interface Item {
   id: string;
   kind: Kind;
@@ -55,6 +63,7 @@ export interface Item {
   installmentCount?: number;
   paidCount?: number;
   anchorDay?: number;
+  purchaseLines?: PurchaseLine[];
 }
 export interface Settings {
   name: string;
@@ -62,7 +71,7 @@ export interface Settings {
   voiceReply: boolean;
   morningBriefing: boolean;
   notifications: boolean;
-  aiProvider: 'rules' | 'ollama';
+  aiProvider: 'rules' | 'ollama' | 'gemini';
   model: string;
   endpoint: string;
   sttProvider: 'browser' | 'whisper';
@@ -103,11 +112,26 @@ export interface Context {
   lastProduct?: string;
   topic?: string;
 }
+export interface DraftDetails {
+  kind: 'purchase' | 'generic' | 'financial_setup';
+  status?: 'ready' | 'needs_clarification';
+  totalAmount?: number;
+  lines?: PurchaseLine[];
+  unallocatedAmount?: number;
+  unallocatedCategory?: string;
+  shoppingItems?: { title: string; action: 'complete' | 'create'; matchedId?: string }[];
+  stockItems?: { title: string; action: 'update' | 'create'; quantity?: number; note?: string; matchedId?: string }[];
+  accounts?: { title: string; balance: number; action: 'create' | 'update' }[];
+  debts?: { title: string; amount: number; action: 'create' | 'update' }[];
+  bills?: { title: string; amount: number; action: 'create' | 'update' }[];
+  incomes?: { title: string; amount?: number; date?: string }[];
+}
 export interface Plan {
   reply: string;
   operations: Operation[];
   context: Context;
   recognized: boolean;
+  draftDetails?: DraftDetails;
 }
 export const labels: Record<Kind, string> = {
   expense: 'Gider',

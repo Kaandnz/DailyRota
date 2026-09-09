@@ -6,12 +6,13 @@ import {
   type Operation,
   type Plan,
   type Context,
+  type DraftDetails,
 } from '@/lib/core/types';
 import { needsConfirmation } from '@/lib/core/engine';
 import { ActionError, type ActionRequest } from '@/lib/core/actions';
 import { parseCommand } from '@/lib/assistant/parser';
-import { normalize } from '@/lib/core/date';
-import { OllamaProvider } from '@/lib/assistant/providers';
+import { normalize, parseAmount, money } from '@/lib/core/date';
+import { OllamaProvider, GeminiProvider } from '@/lib/assistant/providers';
 import {
   loadFirebase,
   writeFirebase,
@@ -31,6 +32,7 @@ export interface Pending {
   payload?: Omit<ActionRequest, 'version'>;
   version: number;
   source: 'manual' | 'assistant';
+  draftDetails?: DraftDetails;
 }
 const emptyUser: RotaUser = { id: '', name: '', email: '', anonymous: true };
 export function useRota() {
@@ -244,6 +246,7 @@ export function useRota() {
       summary = 'Kayıt güncellenecek',
       source: 'manual' | 'assistant' = 'manual',
       forcePreview = false,
+      draftDetails?: DraftDetails,
     ) => {
       if (!operations.length) return true;
       if (gate.current || pending) return false;
@@ -253,12 +256,72 @@ export function useRota() {
           operations,
           version: stateRef.current.version,
           source,
+          draftDetails,
         });
         return false;
       }
       return run({ operations, summary, source });
     },
     [run, pending, setPending],
+  );
+  const updatePendingLine = useCallback(
+    (lineTitle: string, newAmountKurus: number) => {
+      const p = pendingRef.current;
+      if (!p || !p.operations) return;
+      const expenseOp = p.operations.find(
+        (o) =>
+          o.type === 'create' &&
+          o.item.kind === 'expense' &&
+          Array.isArray(o.item.purchaseLines),
+      ) as Extract<Operation, { type: 'create' }> | undefined;
+      if (!expenseOp || !expenseOp.item.purchaseLines) return;
+      const line = expenseOp.item.purchaseLines.find(
+        (l) =>
+          normalize(l.title).includes(normalize(lineTitle)) ||
+          normalize(lineTitle).includes(normalize(l.title)),
+      );
+      if (!line) return;
+      line.amount = newAmountKurus;
+      const linesTotal = expenseOp.item.purchaseLines.reduce(
+        (sum, l) => sum + (l.amount || 0),
+        0,
+      );
+      const totalAmount = expenseOp.item.amount || 0;
+      const unallocated = Math.max(0, totalAmount - linesTotal);
+
+      const shopOp = p.operations.find(
+        (o) =>
+          o.type === 'create' &&
+          o.item.kind === 'shopping' &&
+          normalize(o.item.title) === normalize(line.title),
+      ) as Extract<Operation, { type: 'create' }> | undefined;
+      if (shopOp) shopOp.item.price = newAmountKurus;
+
+      const updatedDetails: DraftDetails = {
+        ...(p.draftDetails || { kind: 'purchase', status: 'ready' }),
+        lines: [...expenseOp.item.purchaseLines],
+        unallocatedAmount: unallocated,
+      };
+
+      let updatedTitle = `Finans: Bugüne tek alışveriş gideri: ${money(totalAmount)}\n`;
+      updatedTitle += `Ürün detayları: ${expenseOp.item.purchaseLines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
+      if (unallocated > 0) {
+        updatedTitle += `Açıklanmayan bölüm: ${money(unallocated)} — Diğer\n`;
+      }
+      updatedTitle +=
+        'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
+      updatedTitle +=
+        'Ev stoğu: Alınan ürünler güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek';
+
+      setPending({
+        ...p,
+        title: updatedTitle,
+        draftDetails: updatedDetails,
+      });
+      const replyMsg = `Taslak güncellendi: ${line.title} ${money(newAmountKurus)} olarak düzeltildi.${unallocated > 0 ? ` Açıklanmayan bölüm: ${money(unallocated)} — Diğer.` : ''}`;
+      setReply(replyMsg);
+    },
+    [setPending],
   );
   const say = useCallback((text: string) => {
     if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
@@ -303,7 +366,82 @@ export function useRota() {
         return;
       }
       if (pending) {
-        setReply('Önce bekleyen işlemi onayla veya iptal et.');
+        const expenseOp = pending.operations?.find(
+          (o) =>
+            o.type === 'create' &&
+            o.item.kind === 'expense' &&
+            Array.isArray(o.item.purchaseLines),
+        ) as Extract<Operation, { type: 'create' }> | undefined;
+
+        if (expenseOp && expenseOp.item.purchaseLines) {
+          const correctionMatch = text.match(
+            /(.*?)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?\s*(?:değil|degil)[,\s]+)?(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?(?:\s*(?:olsun|yap|güncelle))?$/i,
+          );
+          if (correctionMatch) {
+            const rawTitle = correctionMatch[1].trim();
+            const newAmountKurus = parseAmount(`${correctionMatch[3]} TL`);
+            if (rawTitle && newAmountKurus && newAmountKurus > 0) {
+              const line = expenseOp.item.purchaseLines.find(
+                (l) =>
+                  normalize(l.title).includes(normalize(rawTitle)) ||
+                  normalize(rawTitle).includes(normalize(l.title)),
+              );
+              if (line) {
+                line.amount = newAmountKurus;
+                const newLinesTotal = expenseOp.item.purchaseLines.reduce(
+                  (sum, l) => sum + (l.amount || 0),
+                  0,
+                );
+                const expenseTotal = expenseOp.item.amount || 0;
+                if (newLinesTotal > expenseTotal) {
+                  setReply(
+                    `Satırlar toplamı (${money(newLinesTotal)}) genel harcama tutarını (${money(expenseTotal)}) aşıyor. Lütfen tutarları kontrol et.`,
+                  );
+                  return;
+                }
+                const newUnallocated = expenseTotal - newLinesTotal;
+
+                const shopOp = pending.operations?.find(
+                  (o) =>
+                    o.type === 'create' &&
+                    o.item.kind === 'shopping' &&
+                    normalize(o.item.title) === normalize(line.title),
+                ) as Extract<Operation, { type: 'create' }> | undefined;
+                if (shopOp) shopOp.item.price = newAmountKurus;
+
+                const updatedDraftDetails: DraftDetails = {
+                  ...(pending.draftDetails || {
+                    kind: 'purchase',
+                    status: 'ready',
+                  }),
+                  lines: [...expenseOp.item.purchaseLines],
+                  unallocatedAmount: newUnallocated,
+                };
+
+                let updatedTitle = `Finans: Bugüne tek alışveriş gideri: ${money(expenseTotal)}\n`;
+                updatedTitle += `Ürün detayları: ${expenseOp.item.purchaseLines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
+                if (newUnallocated > 0) {
+                  updatedTitle += `Açıklanmayan bölüm: ${money(newUnallocated)} — Diğer\n`;
+                }
+                updatedTitle +=
+                  'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
+                updatedTitle +=
+                  'Ev stoğu: Alınan ürünler güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek';
+
+                setPending({
+                  ...pending,
+                  title: updatedTitle,
+                  draftDetails: updatedDraftDetails,
+                });
+                const replyMsg = `Taslak güncellendi: ${line.title} ${money(newAmountKurus)} olarak düzeltildi.${newUnallocated > 0 ? ` Açıklanmayan bölüm: ${money(newUnallocated)} — Diğer.` : ''} Kaydetmek için “Tamam” diyebilirsin.`;
+                setReply(replyMsg);
+                say(replyMsg);
+                return;
+              }
+            }
+          }
+        }
+        setReply('Önce bekleyen işlemi onayla, düzelt veya iptal et.');
         return;
       }
       if (['geri al', 'son islemi geri al'].includes(normalized)) {
@@ -318,10 +456,16 @@ export function useRota() {
       const snapshot = stateRef.current;
       const uid = userRef.current.id;
       try {
-        const model = snapshot.settings.aiProvider === 'ollama';
-        const plan: Plan = model
-          ? await new OllamaProvider().interpret(text, snapshot, context)
-          : parseCommand(text, snapshot, context);
+        const isGemini = snapshot.settings.aiProvider === 'gemini';
+        const isOllama = snapshot.settings.aiProvider === 'ollama';
+        let plan: Plan;
+        if (isGemini) {
+          plan = await new GeminiProvider().interpret(text, snapshot, context);
+        } else if (isOllama) {
+          plan = await new OllamaProvider().interpret(text, snapshot, context);
+        } else {
+          plan = parseCommand(text, snapshot, context);
+        }
         if (
           uid !== userRef.current.id ||
           snapshot.version !== stateRef.current.version
@@ -334,7 +478,14 @@ export function useRota() {
         gate.current = false;
         setBusy(false);
         if (plan.operations.length) {
-          const ok = await act(plan.operations, plan.reply, 'assistant', model);
+          const forcePreview = isGemini || isOllama || !!plan.draftDetails;
+          const ok = await act(
+            plan.operations,
+            plan.reply,
+            'assistant',
+            forcePreview,
+            plan.draftDetails,
+          );
           if (ok) {
             setReply(
               'Kaydedildi. ' +
@@ -362,6 +513,7 @@ export function useRota() {
     busy,
     pending,
     setPending,
+    updatePendingLine,
     reply,
     setReply,
     user,

@@ -46,6 +46,7 @@ const allowedKeys = new Set([
   'installmentCount',
   'paidCount',
   'anchorDay',
+  'purchaseLines',
 ]);
 export function validateItem(value: unknown): asserts value is Item {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -206,13 +207,45 @@ export function validateItem(value: unknown): asserts value is Item {
     throw new Error('Transfer için iki farklı hesap seç.');
   if (r.kind === 'debt' && !['receivable', 'payable'].includes(r.status || ''))
     throw new Error('Borç veya alacak türünü seç.');
+  if (r.purchaseLines !== undefined) {
+    if (!Array.isArray(r.purchaseLines) || r.purchaseLines.length > 100)
+      throw new Error('Ürün satırları geçersiz (en fazla 100 satır).');
+    let totalLines = 0;
+    for (const line of r.purchaseLines) {
+      if (
+        !line ||
+        typeof line !== 'object' ||
+        !safeString(line.title) ||
+        !line.title.trim() ||
+        !cash(line.amount) ||
+        line.amount <= 0
+      )
+        throw new Error('Ürün satırı başlığını ve tutarını kontrol et.');
+      if (line.id !== undefined && !safeString(line.id, 100))
+        throw new Error('Ürün satırı kimliği geçersiz.');
+      if (line.category !== undefined && !safeString(line.category))
+        throw new Error('Ürün satırı kategorisi geçersiz.');
+      if (line.unit !== undefined && !safeString(line.unit))
+        throw new Error('Ürün satırı birimi geçersiz.');
+      if (
+        line.quantity !== undefined &&
+        (!Number.isFinite(line.quantity) ||
+          line.quantity < 0 ||
+          line.quantity > 10000000)
+      )
+        throw new Error('Ürün satırı miktarı geçersiz.');
+      totalLines += line.amount;
+    }
+    if (r.amount !== undefined && totalLines > r.amount)
+      throw new Error('Satırlar toplamı gider tutarını aşamaz.');
+  }
 }
 export function validateSettings(s: Settings) {
   if (
     !s ||
     !safeString(s.name, 80) ||
     !cash(s.monthlyBudget) ||
-    !['rules', 'ollama'].includes(s.aiProvider) ||
+    !['rules', 'ollama', 'gemini'].includes(s.aiProvider) ||
     !['browser', 'whisper'].includes(s.sttProvider) ||
     !safeString(s.model, 100) ||
     !safeString(s.endpoint, 2048) ||

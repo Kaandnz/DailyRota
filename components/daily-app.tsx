@@ -228,7 +228,7 @@ function App() {
       <div className="assistant-copy">
         <span className="label-with-icon">
           <Sparkles size={17} />
-          ROTA ASİSTAN
+          ROTA ASİSTAN{state.settings.aiProvider === 'gemini' ? ' · GEMINI' : state.settings.aiProvider === 'ollama' ? ' · OLLAMA' : ''}
         </span>
         <h2>
           {voice.processing
@@ -277,7 +277,9 @@ function App() {
           <div className="result-head">
             <span>
               <Sparkles size={14} />
-              {busy ? 'Rota düşünüyor…' : 'Rota'}
+              {busy
+                ? (state.settings.aiProvider === 'gemini' ? 'Gemini düşünüyor…' : 'Rota düşünüyor…')
+                : (state.settings.aiProvider === 'gemini' ? 'Rota · Gemini' : state.settings.aiProvider === 'ollama' ? 'Rota · Ollama' : 'Rota')}
             </span>
             <div>
               {state.settings.voiceReply && (
@@ -658,41 +660,194 @@ function App() {
                 ? 'Alanını sıfırla'
                 : pending?.payload?.type === 'import'
                   ? 'Yedeği geri yükle'
-                  : 'İşlem önizlemesi'}
+                  : `İşlem önizlemesi${pending?.source === 'assistant' && state.settings.aiProvider === 'gemini' ? ' · Gemini' : ''}`}
             </AlertDialogTitle>
             <AlertDialogDescription>{pending?.title}</AlertDialogDescription>
           </AlertDialogHeader>
-          {pending?.operations && (
-            <ul className="operation-preview">
-              {pending.operations.map((op, n) => {
-                const item =
-                  'id' in op
-                    ? state.items.find((i) => i.id === op.id)
-                    : undefined;
-                return (
-                  <li key={n}>
-                    <Check size={16} />
-                    <div>
-                      {op.type === 'create'
-                        ? `${labels[op.item.kind]} · ${op.item.title}${op.item.amount ? ' · ' + money(op.item.amount) : ''}${op.item.date ? ' · ' + op.item.date : ''}${op.item.time ? ' ' + op.item.time : ''}`
-                        : op.type === 'settings'
-                          ? 'Tercihleri güncelle'
-                          : `${item?.title || 'Kayıt'} → ${{ update: 'güncelle', delete: 'sil', complete: 'tamamla', pay: 'ödeme kaydet', contribute: 'ilerleme ekle' }[op.type]}`}
-                      {op.type === 'update' && (
-                        <small>
-                          {Object.entries(op.changes)
-                            .map(
-                              ([k, v]) =>
-                                `${({ date: 'Tarih', time: 'Saat', quantity: 'Miktar', mileage: 'Kilometre', status: 'Durum', amount: 'Tutar' } as Record<string, string>)[k] || k}: ${typeof v === 'object' ? 'Güncellenecek' : String(v)}`,
-                            )
-                            .join(' · ')}
-                        </small>
-                      )}
+          {pending?.draftDetails?.kind === 'purchase' ? (
+            <div
+              className="purchase-preview-card"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.75rem',
+                margin: '0.75rem 0',
+              }}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '120px 1fr',
+                  gap: '0.5rem',
+                  background: 'var(--muted)',
+                  padding: '0.75rem',
+                  borderRadius: '8px',
+                  fontSize: '14px',
+                }}
+              >
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--muted-foreground)',
+                  }}
+                >
+                  Finans
+                </span>
+                <div>
+                  <strong>
+                    Bugüne tek alışveriş gideri:{' '}
+                    {money(pending.draftDetails.totalAmount)}
+                  </strong>
+                </div>
+
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--muted-foreground)',
+                  }}
+                >
+                  Ürün detayları
+                </span>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.35rem',
+                  }}
+                >
+                  {pending.draftDetails.lines?.map((line, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <span>{line.title}</span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        <input
+                          type="number"
+                          step="0.01"
+                          style={{
+                            width: '85px',
+                            padding: '2px 6px',
+                            border: '1px solid var(--border)',
+                            borderRadius: '4px',
+                            background: 'var(--card)',
+                            color: 'var(--foreground)',
+                            fontSize: '13px',
+                          }}
+                          value={line.amount / 100}
+                          onChange={(e) => {
+                            const val = Math.round(
+                              Number(e.target.value) * 100,
+                            );
+                            if (!isNaN(val) && val >= 0) {
+                              rota.updatePendingLine(line.title, val);
+                            }
+                          }}
+                        />
+                        <small>TL</small>
+                      </div>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
+                  ))}
+                </div>
+
+                {pending.draftDetails.unallocatedAmount !== undefined &&
+                  pending.draftDetails.unallocatedAmount > 0 && (
+                    <>
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          color: 'var(--muted-foreground)',
+                        }}
+                      >
+                        Açıklanmayan
+                      </span>
+                      <div>
+                        <strong>
+                          {money(pending.draftDetails.unallocatedAmount)} —{' '}
+                          {pending.draftDetails.unallocatedCategory || 'Diğer'}
+                        </strong>
+                      </div>
+                    </>
+                  )}
+
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--muted-foreground)',
+                  }}
+                >
+                  Alışveriş listesi
+                </span>
+                <div>
+                  <span>
+                    Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış
+                    olarak eklenecek
+                  </span>
+                </div>
+
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: 'var(--muted-foreground)',
+                  }}
+                >
+                  Ev stoğu
+                </span>
+                <div>
+                  <span>
+                    {pending.draftDetails.lines
+                      ?.map((l) => l.title)
+                      .join(' ve ')}{' '}
+                    güncellenecek; miktar söylenmediyse{' '}
+                    <strong>“Miktar bilinmiyor”</strong> görünecek
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            pending?.operations && (
+              <ul className="operation-preview">
+                {pending.operations.map((op, n) => {
+                  const item =
+                    'id' in op
+                      ? state.items.find((i) => i.id === op.id)
+                      : undefined;
+                  return (
+                    <li key={n}>
+                      <Check size={16} />
+                      <div>
+                        {op.type === 'create'
+                          ? `${labels[op.item.kind]} · ${op.item.title}${op.item.amount ? ' · ' + money(op.item.amount) : op.item.balance !== undefined ? ' · ' + money(op.item.balance) : ''}${op.item.date ? ' · ' + op.item.date : ''}${op.item.time ? ' ' + op.item.time : ''}`
+                          : op.type === 'settings'
+                            ? 'Tercihleri güncelle'
+                            : `${item?.title || 'Kayıt'} → ${{ update: 'güncelle', delete: 'sil', complete: 'tamamla', pay: 'ödeme kaydet', contribute: 'ilerleme ekle' }[op.type]}`}
+                        {op.type === 'update' && (
+                          <small>
+                            {Object.entries(op.changes)
+                              .map(
+                                ([k, v]) =>
+                                  `${({ date: 'Tarih', time: 'Saat', quantity: 'Miktar', mileage: 'Kilometre', status: 'Durum', amount: 'Tutar', balance: 'Bakiye' } as Record<string, string>)[k] || k}: ${typeof v === 'object' ? 'Güncellenecek' : k === 'balance' || k === 'amount' ? money(v as number) : String(v)}`,
+                              )
+                              .join(' · ')}
+                          </small>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
           )}
           <AlertDialogFooter>
             <button
