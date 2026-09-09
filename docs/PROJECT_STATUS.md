@@ -1,6 +1,6 @@
 # Rota — proje durumu ve ajan devri
 
-Son güncelleme: **9 Eylül 2026**. Durum: **Bileşik finansal durum ve hesap/borç/fatura/maaş ayrıştırma (parseFinancialSetupFlow), Gemini & Ollama entegrasyonu ve 131/131 test doğrulaması tamamlandı.**
+Son güncelleme: **9 Eylül 2026**. Durum: **Özel API Zinciri (Groq, OpenRouter, OpenAI, DeepSeek vb.), kullanıcı öncelik sıralaması & otomatik fallback desteği (ChainAssistantProvider), ayarlar UI yönetimi ve 139/139 test doğrulaması tamamlandı.**
 
 ## Nereden devam edilmeli?
 
@@ -19,6 +19,7 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 - Kullanıcı açıkça **Firebase adresini kullanmaya devam et** dedi. Yeni Sites yayını oluşturma; `.openai/hosting.json` eski Sites kaydını korur.
 - Kullanıcı **“ayarları ben yaparım sen kodu yap”** dedi. Konsol ayarlarını değiştirme; gerekiyorsa ne yapması gerektiğini tarif et. Anonymous ve Email/Password yöntemleri kullanıcı tarafından etkinleştirildi ve canlı SDK ile doğrulandı.
 - Ücretsiz Firebase AI Logic üzerinden Gemini Developer API (`gemini-3.7-flash`) sabit model olarak kilitlendi; Spark planında kalınacak, ücretli plana otomatik geçilmeyecek. App Check reCAPTCHA Enterprise (`6LebpLEtAAAAAEgjF2fWC_WgVBA8AN3KhP3azQhU`) ile korunur.
+- Kullanıcı çoklu API sağlayıcı (Groq, OpenRouter, OpenAI vb.) anahtarlarını sıralı olarak girebilmeyi, sırasını değiştirebilmeyi ve asistanın bu sırayla çağrı yapmasını (öncelik & fallback) istedi.
 - Alt ajan kullanılması istenmedi. Alt ajan başlatma.
 - Para kuruş tamsayısı, tarihler Europe/Istanbul; gerçek alana otomatik örnek veri karıştırma. Model doğrudan veritabanı yazamaz.
 
@@ -26,6 +27,15 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 - Beş ana alan: Ana Sayfa, Finans, Plan, Ev, Profil. Mobil alt navigasyon, ortak sesli/yazılı komut alanı ve mikrofon.
 - Gelir/gider, hesap/transfer, aylık/kategori bütçesi, fatura/taksit/abonelik, borç/alacak ve birikim hedefleri.
+- **Özel API Zinciri ve Çoklu Sağlayıcı Öncelik / Fallback Mekanizması (`ChainAssistantProvider`, `custom_chain`):**
+  - Kullanıcı istediği sayıda OpenAI-uyumlu API sağlayıcısını (Groq, OpenRouter, OpenAI, DeepSeek, Google Gemini API vb.) tanımlayabilir.
+  - Öncelik sıralaması: Yukarı (↑) ve Aşağı (↓) butonlarıyla birincil (#1) ve yedek (#2, #3, ...) modeller kolayca yeniden sıralanabilir.
+  - Akıllı Fallback zinciri: Kullanıcı bir komut gönderdiğinde sistem öncelikle 1. sıradaki modeli çağırır; eğer o model kota aşımı (429 Rate Limit), sunucu hatası (500) veya ağ kesintisi yaşarsa işlem kesilmeden otomatik olarak 2. modele, gerekirse 3. modele geçer.
+  - Profil > Asistan ayarlarında:
+    - Hızlı Şablon butonları: Tek tıkla Groq, OpenRouter, OpenAI, DeepSeek veya Gemini API şablonu ekleme.
+    - Her sağlayıcı için isim, endpoint, model adı ve şifrelenmiş/maskeli API anahtarı girişi.
+    - "Bağlantıyı Test Et" butonu ile anahtar ve model geçerliliğini anında doğrulama.
+    - Tek tek etkinleştirme/devre dışı bırakma ve silme kontrolleri.
 - **Bileşik Finansal Durum ve Çoklu Hesap/Borç/Fatura Ayrıştırma (`parseFinancialSetupFlow`):** Kullanıcı tek bir konuşma metninde (ör: *"banka hesabimda yapikredide 51000 tl var akbankta 14000 tl akbank kredii kartina 13000 tl borcluyum maasim her ayin son is gunu icinde yatiyor telefon faturam 500 tl internet 900"*) yazdığında:
   - Banka hesapları bakiyeleriyle (`Yapı Kredi` 51.000 TL, `Akbank` 14.000 TL) ayrıştırılır; mevcut hesap varsa bakiye güncellenir, yoksa yeni hesap açılır.
   - Kredi kartı ve kişisel borçlar (`Akbank Kredi Kartı` 13.000 TL) ayrıştırılır; borçlu olunan tutarlar kuruş tamsayısı olarak atanır.
@@ -50,8 +60,18 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 ## Son doğrulama kanıtı
 
-- **131/131 test geçti (`npm test`):**
+- **139/139 test geçti (`npm test`):**
   - Çekirdek işlemler, verilen Türkçe örnekler, tam günlük akış.
+  - Özel API zinciri ve çoklu sağlayıcı öncelik/fallback testleri (`tests/chain-provider.test.ts`):
+    - Boş veya pasif zincirde bilgilendirici Türkçe hata fırlatma.
+    - Birincil sağlayıcının başarıyla çağrılıp doğrulanan plan üretmesi.
+    - 429 kota aşımında otomatik olarak 2. sıradaki sağlayıcıya fallback geçişi.
+    - Ağ veya 500 sunucu hatasında sıradaki modele geçiş.
+    - Özel sıralama (reordering) ile 1. sıraya alınan modelin ilk olarak çağrılması.
+    - Markdown JSON kod bloklarının (` ```json ... ``` `) temizlenip ayrıştırılması.
+    - Tüm modeller hata verdiğinde ayrıntılı toplu hata mesajı üretilmesi.
+    - Ayarlar doğrulamasında `custom_chain` ve girdi URL/anahtar kuralları.
+    - Tekil sağlayıcı bağlantı testi (`testCustomApiConnection`).
   - Bileşik finansal durum ve hesap/borç/fatura/maaş ayrıştırma testleri (`tests/financial-setup.test.ts`):
     - `lastBusinessDayOfMonth` hafta sonuna denk gelen aylarda Cuma gününe doğru kaydırma doğrulaması.
     - Çoklu banka hesabı, kredi kartı borcu, son iş günü maaş hatırlatıcısı ve faturaların tam ayrıştırması.

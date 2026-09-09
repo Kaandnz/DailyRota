@@ -8,6 +8,15 @@ import {
   History,
   RotateCcw,
   Trash2,
+  ArrowUp,
+  ArrowDown,
+  Plus,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
+  LoaderCircle,
+  Layers,
 } from 'lucide-react';
 import { AccountPanel } from './account-panel';
 import { legacyState } from '@/lib/storage/firebase';
@@ -20,7 +29,22 @@ import { download, downloadCalendar } from '@/lib/core/calendar';
 import { today } from '@/lib/core/date';
 import { validateImport } from '@/lib/core/validation';
 import { toast } from '@/components/ui/toast';
-import type { Settings } from '@/lib/core/types';
+import type { Settings, CustomApiEntry } from '@/lib/core/types';
+import {
+  FIXED_GEMINI_MODEL,
+  formatGeminiModel,
+  CUSTOM_API_PRESETS,
+  type CustomApiPreset,
+} from '@/lib/assistant/config';
+import { testCustomApiConnection } from '@/lib/assistant/providers';
+
+function createApiEntryId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `api-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `api-${Date.now().toString(36)}`;
+}
+
 export function ProfileView({
   rota,
   tab,
@@ -42,8 +66,92 @@ export function ProfileView({
     });
   }, []);
   const [settings, setSettings] = useState<Settings>(state.settings);
+  const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<
+    Record<string, { ok: boolean; message: string }>
+  >({});
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) =>
     setSettings((s) => ({ ...s, [key]: value }));
+
+  const chain: CustomApiEntry[] = settings.customApiChain || [];
+
+  const moveEntry = (idx: number, dir: 'up' | 'down') => {
+    const target = dir === 'up' ? idx - 1 : idx + 1;
+    if (target < 0 || target >= chain.length) return;
+    const copy = [...chain];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    set('customApiChain', copy);
+  };
+
+  const removeEntry = (idx: number) => {
+    const copy = chain.filter((_, i) => i !== idx);
+    set('customApiChain', copy);
+  };
+
+  const toggleEntry = (idx: number) => {
+    const copy = [...chain];
+    copy[idx] = {
+      ...copy[idx],
+      enabled: copy[idx].enabled === false ? true : false,
+    };
+    set('customApiChain', copy);
+  };
+
+  const updateEntry = (
+    idx: number,
+    field: keyof CustomApiEntry,
+    val: string,
+  ) => {
+    const copy = [...chain];
+    copy[idx] = { ...copy[idx], [field]: val };
+    set('customApiChain', copy);
+  };
+
+  const addPreset = (preset: CustomApiPreset) => {
+    const newEntry: CustomApiEntry = {
+      id: createApiEntryId(),
+      name: preset.name,
+      endpoint: preset.endpoint,
+      model: preset.model,
+      apiKey: '',
+      enabled: true,
+    };
+    set('customApiChain', [...chain, newEntry]);
+  };
+
+  const addEmpty = () => {
+    const newEntry: CustomApiEntry = {
+      id: createApiEntryId(),
+      name: 'Özel Sağlayıcı',
+      endpoint: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      apiKey: '',
+      enabled: true,
+    };
+    set('customApiChain', [...chain, newEntry]);
+  };
+
+  const handleTest = async (entry: CustomApiEntry) => {
+    setTestingId(entry.id);
+    let result: { ok: boolean; message: string };
+    try {
+      result = await testCustomApiConnection(entry);
+      toast.add({
+        title: `${entry.name}: ${result.message}`,
+        type: result.ok ? 'info' : 'error',
+      });
+    } catch (e: unknown) {
+      result = {
+        ok: false,
+        message: e instanceof Error ? e.message : 'Bağlantı hatası',
+      };
+    } finally {
+      setTestingId(null);
+    }
+    setTestResults((prev) => ({ ...prev, [entry.id]: result }));
+  };
   const importFile = async (file?: File) => {
     if (!file) return;
     try {
@@ -191,7 +299,7 @@ export function ProfileView({
                             const next = v as Settings['aiProvider'];
                             set('aiProvider', next);
                             if (next === 'gemini') {
-                              set('model', 'gemini-3.7-flash');
+                              set('model', FIXED_GEMINI_MODEL);
                             } else if (
                               next === 'ollama' &&
                               settings.model?.toLowerCase().startsWith('gemini')
@@ -210,6 +318,11 @@ export function ProfileView({
                                 'Gemini Developer API · Ücretsiz (Firebase AI Logic)',
                             },
                             {
+                              value: 'custom_chain',
+                              label:
+                                'Özel API Zinciri · Öncelik & Fallback (Groq, OpenRouter, OpenAI vb.)',
+                            },
+                            {
                               value: 'ollama',
                               label: 'Kendi modelim · Ollama',
                             },
@@ -219,9 +332,11 @@ export function ProfileView({
                       <p className="helper-text">
                         {settings.aiProvider === 'gemini'
                           ? 'Firebase AI Logic üzerinden Google Gemini Developer API (Spark ücretsiz kota) kullanılır. Kodda API anahtarı saklanmaz, App Check ile korunur.'
-                          : settings.aiProvider === 'ollama'
-                            ? 'Kendi bilgisayarındaki yerel Ollama sunucusu kullanılır.'
-                            : 'Rota komut motoru Türkçe günlük işlemleri kurallarla anlar; genel amaçlı bir dil modeli değildir. API anahtarı veya harici servis gerektirmez.'}
+                          : settings.aiProvider === 'custom_chain'
+                            ? 'Farklı firmaların (Groq, OpenRouter, OpenAI, DeepSeek vb.) API anahtarlarını öncelik sırasına göre belirlersin. Birinci model yanıt vermezse otomatik olarak sıradakine geçer.'
+                            : settings.aiProvider === 'ollama'
+                              ? 'Kendi bilgisayarındaki yerel Ollama sunucusu kullanılır.'
+                              : 'Rota komut motoru Türkçe günlük işlemleri kurallarla anlar; genel amaçlı bir dil modeli değildir. API anahtarı veya harici servis gerektirmez.'}
                       </p>
                       {settings.aiProvider === 'gemini' && (
                         <>
@@ -240,7 +355,7 @@ export function ProfileView({
                               }}
                             >
                               <Sparkles size={16} />
-                              Gemini 3.7 Flash · Sabit Model (Spark Ücretsiz)
+                              {formatGeminiModel(FIXED_GEMINI_MODEL)} · Sabit Model (Spark Ücretsiz)
                             </div>
                           </div>
                           <div className="notice">
@@ -262,6 +377,412 @@ export function ProfileView({
                             </p>
                           </div>
                         </>
+                      )}
+                      {settings.aiProvider === 'custom_chain' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '16px',
+                            marginTop: '12px',
+                          }}
+                        >
+                          <div className="notice">
+                            <Layers size={20} />
+                            <p>
+                              <strong>Nasıl çalışır?</strong> Komut veya soru gönderdiğinde sistem en üstteki (#1) modele gider. Eğer o firmanın kotası dolarsa veya yanıt vermezse otomatik olarak bir sonraki modele geçer. Sıralamayı ok butonlarıyla dilediğin gibi değiştirebilirsin.
+                            </p>
+                          </div>
+
+                          <div>
+                            <div
+                              style={{
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                marginBottom: '8px',
+                              }}
+                            >
+                              Hızlı Şablon Ekle:
+                            </div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: '8px',
+                              }}
+                            >
+                              {CUSTOM_API_PRESETS.map((p) => (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  className="secondary-button"
+                                  onClick={() => addPreset(p)}
+                                  style={{
+                                    fontSize: '12px',
+                                    padding: '6px 12px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                  }}
+                                >
+                                  <Plus size={14} />
+                                  {p.name}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={addEmpty}
+                                style={{
+                                  fontSize: '12px',
+                                  padding: '6px 12px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                }}
+                              >
+                                <Plus size={14} />
+                                Özel Sağlayıcı
+                              </button>
+                            </div>
+                          </div>
+
+                          {chain.length === 0 ? (
+                            <div
+                              style={{
+                                border: '1px dashed var(--border)',
+                                borderRadius: '10px',
+                                padding: '24px',
+                                textAlign: 'center',
+                                color: 'var(--muted-foreground)',
+                                fontSize: '14px',
+                              }}
+                            >
+                              Henüz eklenmiş bir API sağlayıcısı yok. Yukarıdaki hızlı şablon butonlarına (örn. <strong>Groq</strong> veya <strong>OpenRouter</strong>) tıklayarak başlayabilirsin.
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '14px',
+                              }}
+                            >
+                              {chain.map((entry, idx) => {
+                                const isKeyVisible = !!visibleKeys[entry.id];
+                                const testRes = testResults[entry.id];
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    style={{
+                                      border: '1px solid var(--border)',
+                                      borderRadius: '10px',
+                                      padding: '16px',
+                                      background:
+                                        entry.enabled === false
+                                          ? 'rgba(120, 120, 120, 0.05)'
+                                          : 'var(--card-bg, rgba(255, 255, 255, 0.02))',
+                                      opacity: entry.enabled === false ? 0.6 : 1,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '12px',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: '8px',
+                                        borderBottom:
+                                          '1px solid var(--border)',
+                                        paddingBottom: '10px',
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '8px',
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            background:
+                                              idx === 0
+                                                ? 'var(--primary, #3b82f6)'
+                                                : 'var(--border, #444)',
+                                            color:
+                                              idx === 0
+                                                ? '#fff'
+                                                : 'var(--foreground)',
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            padding: '3px 8px',
+                                            borderRadius: '8px',
+                                          }}
+                                        >
+                                          #{idx + 1}{' '}
+                                          {idx === 0
+                                            ? 'Öncelikli (1. Sıra)'
+                                            : 'Yedek (Fallback)'}
+                                        </span>
+                                        <strong style={{ fontSize: '14px' }}>
+                                          {entry.name || 'Sağlayıcı'}
+                                        </strong>
+                                        <span
+                                          style={{
+                                            fontSize: '12px',
+                                            color: 'var(--muted-foreground)',
+                                          }}
+                                        >
+                                          ({entry.model || 'model seçilmedi'})
+                                        </span>
+                                      </div>
+
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          title="Yukarı Taşı (Önceliği Artır)"
+                                          disabled={idx === 0}
+                                          onClick={() => moveEntry(idx, 'up')}
+                                          className="secondary-button"
+                                          style={{
+                                            padding: '4px 8px',
+                                            fontSize: '12px',
+                                            opacity: idx === 0 ? 0.3 : 1,
+                                          }}
+                                        >
+                                          <ArrowUp size={14} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title="Aşağı Taşı (Önceliği Azalt)"
+                                          disabled={idx === chain.length - 1}
+                                          onClick={() => moveEntry(idx, 'down')}
+                                          className="secondary-button"
+                                          style={{
+                                            padding: '4px 8px',
+                                            fontSize: '12px',
+                                            opacity:
+                                              idx === chain.length - 1
+                                                ? 0.3
+                                                : 1,
+                                          }}
+                                        >
+                                          <ArrowDown size={14} />
+                                        </button>
+                                        <label
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '5px',
+                                            fontSize: '12px',
+                                            cursor: 'pointer',
+                                            marginLeft: '8px',
+                                            userSelect: 'none',
+                                          }}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={entry.enabled !== false}
+                                            onChange={() => toggleEntry(idx)}
+                                          />
+                                          Etkin
+                                        </label>
+                                        <button
+                                          type="button"
+                                          title="Bu sağlayıcıyı kaldır"
+                                          onClick={() => removeEntry(idx)}
+                                          className="secondary-button"
+                                          style={{
+                                            padding: '4px 8px',
+                                            marginLeft: '8px',
+                                            color: 'var(--destructive, #ef4444)',
+                                          }}
+                                        >
+                                          <Trash2 size={14} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns:
+                                          'repeat(auto-fit, minmax(200px, 1fr))',
+                                        gap: '10px',
+                                      }}
+                                    >
+                                      <label className="form-field">
+                                        <span>Firma / Etiket</span>
+                                        <Input
+                                          value={entry.name}
+                                          placeholder="Örn: Groq, OpenRouter"
+                                          onChange={(e) =>
+                                            updateEntry(
+                                              idx,
+                                              'name',
+                                              e.target.value,
+                                            )
+                                          }
+                                        />
+                                      </label>
+                                      <label className="form-field">
+                                        <span>Model Adı</span>
+                                        <Input
+                                          value={entry.model}
+                                          placeholder="Örn: llama-3.3-70b-versatile"
+                                          onChange={(e) =>
+                                            updateEntry(
+                                              idx,
+                                              'model',
+                                              e.target.value,
+                                            )
+                                          }
+                                        />
+                                      </label>
+                                    </div>
+
+                                    <label className="form-field">
+                                      <span>API Endpoint (Base URL)</span>
+                                      <Input
+                                        type="url"
+                                        value={entry.endpoint}
+                                        placeholder="https://api.groq.com/openai/v1"
+                                        onChange={(e) =>
+                                          updateEntry(
+                                            idx,
+                                            'endpoint',
+                                            e.target.value,
+                                          )
+                                        }
+                                      />
+                                    </label>
+
+                                    <label className="form-field">
+                                      <span>API Anahtarı</span>
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          gap: '8px',
+                                          alignItems: 'center',
+                                        }}
+                                      >
+                                        <Input
+                                          type={
+                                            isKeyVisible ? 'text' : 'password'
+                                          }
+                                          value={entry.apiKey}
+                                          placeholder="gsk_... veya sk-or-..."
+                                          onChange={(e) =>
+                                            updateEntry(
+                                              idx,
+                                              'apiKey',
+                                              e.target.value,
+                                            )
+                                          }
+                                          style={{
+                                            flex: 1,
+                                            fontFamily: isKeyVisible
+                                              ? 'inherit'
+                                              : 'monospace',
+                                          }}
+                                        />
+                                        <button
+                                          type="button"
+                                          className="secondary-button"
+                                          onClick={() =>
+                                            setVisibleKeys((prev) => ({
+                                              ...prev,
+                                              [entry.id]: !isKeyVisible,
+                                            }))
+                                          }
+                                          title={
+                                            isKeyVisible ? 'Gizle' : 'Göster'
+                                          }
+                                          style={{ padding: '8px 12px' }}
+                                        >
+                                          {isKeyVisible ? (
+                                            <EyeOff size={16} />
+                                          ) : (
+                                            <Eye size={16} />
+                                          )}
+                                        </button>
+                                      </div>
+                                    </label>
+
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: '8px',
+                                        marginTop: '4px',
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          testingId === entry.id ||
+                                          !entry.apiKey?.trim()
+                                        }
+                                        onClick={() => void handleTest(entry)}
+                                        className="secondary-button"
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '6px',
+                                          fontSize: '12px',
+                                          padding: '6px 14px',
+                                        }}
+                                      >
+                                        {testingId === entry.id ? (
+                                          <LoaderCircle
+                                            size={14}
+                                            className="spin"
+                                          />
+                                        ) : (
+                                          <Sparkles size={14} />
+                                        )}
+                                        Bağlantıyı Test Et
+                                      </button>
+
+                                      {testRes && (
+                                        <span
+                                          style={{
+                                            fontSize: '12px',
+                                            color: testRes.ok
+                                              ? '#22c55e'
+                                              : '#ef4444',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '5px',
+                                          }}
+                                        >
+                                          {testRes.ok ? (
+                                            <CheckCircle2 size={15} />
+                                          ) : (
+                                            <AlertCircle size={15} />
+                                          )}
+                                          {testRes.message}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       )}
                       {settings.aiProvider === 'ollama' && (
                         <>

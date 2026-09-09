@@ -1,4 +1,4 @@
-import type { State, Plan, Context } from '../core/types';
+import type { State, Plan, Context, CustomApiEntry } from '../core/types';
 import { applyOperations } from '../core/engine';
 import { today } from '../core/date';
 import { app, initAppCheck } from '../storage/firebase';
@@ -84,7 +84,8 @@ DİĞER MODÜLLER VE İŞLEMLER:
   Bağlam: ${JSON.stringify(context)}`;
 }
 
-export const FIXED_GEMINI_MODEL = 'gemini-3.7-flash';
+export { FIXED_GEMINI_MODEL, formatGeminiModel } from './config';
+import { FIXED_GEMINI_MODEL } from './config';
 
 export class GeminiProvider implements AssistantProvider {
   async interpret(text: string, state: State, context: Context): Promise<Plan> {
@@ -245,5 +246,261 @@ export class OllamaProvider implements AssistantProvider {
       context: safeContext,
       recognized: true,
     };
+  }
+}
+
+export class ChainAssistantProvider implements AssistantProvider {
+  async interpret(text: string, state: State, context: Context): Promise<Plan> {
+    const chain = (state.settings.customApiChain || []).filter(
+      (entry) =>
+        entry.enabled !== false &&
+        typeof entry.apiKey === 'string' &&
+        entry.apiKey.trim().length > 0 &&
+        typeof entry.endpoint === 'string' &&
+        entry.endpoint.trim().length > 0,
+    );
+
+    if (chain.length === 0) {
+      throw new Error(
+        'Özel API zincirinde etkin bir sağlayıcı bulunamadı. Lütfen Profil > Asistan ayarlarından bir API anahtarı ekleyin veya Rota komut motoruna geçin.',
+      );
+    }
+
+    const errors: string[] = [];
+    const systemPrompt = buildGeminiSystemPrompt(state, context);
+
+    for (const entry of chain) {
+      try {
+        const plan = await this.callProvider(
+          entry,
+          text,
+          systemPrompt,
+          state,
+          context,
+        );
+        return plan;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[ChainProvider ${entry.name} failed]:`, msg);
+        errors.push(`${entry.name}: ${msg}`);
+      }
+    }
+
+    throw new Error(
+      `Zincirdeki tüm API sağlayıcıları başarısız oldu:\n${errors.map((e) => `• ${e}`).join('\n')}\nLütfen anahtarlarınızı kontrol edin veya Rota komut motorunu kullanın.`,
+    );
+  }
+
+  private async callProvider(
+    entry: CustomApiEntry,
+    text: string,
+    systemPrompt: string,
+    state: State,
+    context: Context,
+  ): Promise<Plan> {
+    let baseUrl = entry.endpoint.trim().replace(/\/+$/, '');
+    if (!baseUrl.endsWith('/chat/completions')) {
+      baseUrl = `${baseUrl}/chat/completions`;
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${entry.apiKey.trim()}`,
+      'HTTP-Referer': 'https://dailyrota.web.app',
+      'X-Title': 'DailyRota',
+    };
+
+    const payload = {
+      model: entry.model.trim(),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: text },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+    };
+
+    let response: Response;
+    try {
+      response = await fetch(baseUrl, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify(payload),
+      });
+    } catch (netErr: unknown) {
+      const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+      throw new Error(`Bağlantı hatası: ${netMsg}`);
+    }
+
+    if (!response.ok && response.status === 400) {
+      try {
+        const errClone = response.clone();
+        const errJson = await errClone.json();
+        const errMsg = JSON.stringify(errJson).toLowerCase();
+        if (
+          errMsg.includes('response_format') ||
+          errMsg.includes('json_object')
+        ) {
+          const fallbackPayload = {
+            model: entry.model.trim(),
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: text },
+            ],
+            temperature: 0.1,
+          };
+          response = await fetch(baseUrl, {
+            method: 'POST',
+            headers,
+            signal: AbortSignal.timeout(25000),
+            body: JSON.stringify(fallbackPayload),
+          });
+        }
+      } catch {
+        // ignore clone error
+      }
+    }
+
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const errData = (await response.json()) as {
+          error?: { message?: string };
+          message?: string;
+        } | null;
+        detail =
+          errData?.error?.message ||
+          errData?.message ||
+          JSON.stringify(errData);
+      } catch {
+        detail = await response.text().catch(() => '');
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(
+          `Geçersiz API anahtarı veya yetki hatası (${response.status})`,
+        );
+      }
+      if (response.status === 429) {
+        throw new Error(`Kota veya istek sınırı aşıldı (429)`);
+      }
+      if (response.status >= 500) {
+        throw new Error(`Sunucu hatası (${response.status})`);
+      }
+      throw new Error(
+        `HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`,
+      );
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{
+        message?: { content?: string };
+      }>;
+    };
+
+    let rawContent = data.choices?.[0]?.message?.content || '';
+    if (!rawContent) {
+      throw new Error('Modelden boş yanıt alındı.');
+    }
+
+    rawContent = rawContent.trim();
+    if (rawContent.startsWith('```')) {
+      rawContent = rawContent
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+    }
+
+    let plan: Plan;
+    try {
+      plan = JSON.parse(rawContent);
+    } catch {
+      throw new Error('Model geçerli bir JSON yanıtı döndürmedi.');
+    }
+
+    if (
+      typeof plan.reply !== 'string' ||
+      !Array.isArray(plan.operations) ||
+      plan.operations.length > 100
+    ) {
+      throw new Error('Model yanıtının şeması geçersiz.');
+    }
+
+    if (plan.operations.length) {
+      applyOperations(
+        state,
+        plan.operations,
+        'assistant',
+        `Özel API (${entry.name}) önerisi doğrulaması`,
+      );
+    }
+
+    const proposedContext =
+      plan.context && typeof plan.context === 'object' ? plan.context : context;
+    const safeContext: Context = {};
+    for (const key of ['lastId', 'lastProduct', 'topic'] as const) {
+      if (typeof proposedContext[key] === 'string') {
+        safeContext[key] = proposedContext[key]!.slice(0, 200);
+      }
+    }
+
+    return {
+      reply: plan.reply.slice(0, 10000),
+      operations: plan.operations,
+      context: safeContext,
+      recognized: plan.recognized !== false,
+      draftDetails: plan.draftDetails || undefined,
+    };
+  }
+}
+
+export async function testCustomApiConnection(
+  entry: CustomApiEntry,
+): Promise<{ ok: boolean; message: string }> {
+  if (!entry.apiKey || !entry.apiKey.trim()) {
+    return { ok: false, message: 'Lütfen önce bir API anahtarı girin.' };
+  }
+  let baseUrl = entry.endpoint.trim().replace(/\/+$/, '');
+  if (!baseUrl.endsWith('/chat/completions')) {
+    baseUrl = `${baseUrl}/chat/completions`;
+  }
+  try {
+    const res = await fetch(baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${entry.apiKey.trim()}`,
+        'HTTP-Referer': 'https://dailyrota.web.app',
+        'X-Title': 'DailyRota',
+      },
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({
+        model: entry.model.trim(),
+        messages: [{ role: 'user', content: 'test' }],
+        max_tokens: 5,
+      }),
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = (await res.json()) as {
+          error?: { message?: string };
+          message?: string;
+        } | null;
+        detail = errJson?.error?.message || errJson?.message || '';
+      } catch {
+        detail = await res.text().catch(() => '');
+      }
+      return {
+        ok: false,
+        message: `HTTP ${res.status}: ${detail.slice(0, 100) || 'Bağlantı hatası'}`,
+      };
+    }
+    return { ok: true, message: 'Bağlantı ve model doğrulaması başarılı!' };
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, message: `Bağlantı kurulamadı: ${msg.slice(0, 100)}` };
   }
 }

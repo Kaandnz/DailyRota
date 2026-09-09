@@ -12,7 +12,11 @@ import { needsConfirmation } from '@/lib/core/engine';
 import { ActionError, type ActionRequest } from '@/lib/core/actions';
 import { parseCommand } from '@/lib/assistant/parser';
 import { normalize, parseAmount, money } from '@/lib/core/date';
-import { OllamaProvider, GeminiProvider } from '@/lib/assistant/providers';
+import {
+  OllamaProvider,
+  GeminiProvider,
+  ChainAssistantProvider,
+} from '@/lib/assistant/providers';
 import {
   loadFirebase,
   writeFirebase,
@@ -458,11 +462,18 @@ export function useRota() {
       try {
         const isGemini = snapshot.settings.aiProvider === 'gemini';
         const isOllama = snapshot.settings.aiProvider === 'ollama';
+        const isCustomChain = snapshot.settings.aiProvider === 'custom_chain';
         let plan: Plan;
         if (isGemini) {
           plan = await new GeminiProvider().interpret(text, snapshot, context);
         } else if (isOllama) {
           plan = await new OllamaProvider().interpret(text, snapshot, context);
+        } else if (isCustomChain) {
+          plan = await new ChainAssistantProvider().interpret(
+            text,
+            snapshot,
+            context,
+          );
         } else {
           plan = parseCommand(text, snapshot, context);
         }

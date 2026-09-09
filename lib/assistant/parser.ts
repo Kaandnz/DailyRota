@@ -622,7 +622,6 @@ export function parseFinancialSetupFlow(
   state: State,
   context: Context,
   base: string,
-  date?: string,
 ): Plan | undefined {
   if (
     /(?:ne kadar|kadar para|kac para|en cok|karsilastir|durum|goster|ozet|liste)/i.test(
@@ -963,7 +962,6 @@ export function parseCommand(
     state,
     context,
     base,
-    date,
   );
   if (financialSetupPlan) return financialSetupPlan;
   if (/(?:bugun|sabah).*(?:neler var|ne var|ne yapmam|ozet|brifing)/.test(s))

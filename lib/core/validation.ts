@@ -245,7 +245,7 @@ export function validateSettings(s: Settings) {
     !s ||
     !safeString(s.name, 80) ||
     !cash(s.monthlyBudget) ||
-    !['rules', 'ollama', 'gemini'].includes(s.aiProvider) ||
+    !['rules', 'ollama', 'gemini', 'custom_chain'].includes(s.aiProvider) ||
     !['browser', 'whisper'].includes(s.sttProvider) ||
     !safeString(s.model, 100) ||
     !safeString(s.endpoint, 2048) ||
@@ -263,6 +263,37 @@ export function validateSettings(s: Settings) {
     }
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
       throw new Error('Sağlayıcı adresini kontrol et.');
+  }
+  if (s.customApiChain !== undefined) {
+    if (!Array.isArray(s.customApiChain) || s.customApiChain.length > 20)
+      throw new Error('API zinciri geçersiz.');
+    for (const entry of s.customApiChain) {
+      if (
+        !entry ||
+        !safeString(entry.id, 64) ||
+        !safeString(entry.name, 60) ||
+        !safeString(entry.model, 100) ||
+        (entry.apiKey !== undefined && typeof entry.apiKey !== 'string') ||
+        (entry.enabled !== undefined && typeof entry.enabled !== 'boolean')
+      )
+        throw new Error('API zinciri kaydı geçersiz.');
+      if (entry.apiKey && entry.apiKey.length > 500)
+        throw new Error('API anahtarı çok uzun.');
+      if (entry.endpoint) {
+        let u;
+        try {
+          u = new URL(entry.endpoint);
+        } catch {
+          throw new Error('API sağlayıcı adresi geçersiz.');
+        }
+        if (
+          !['http:', 'https:'].includes(u.protocol) ||
+          u.username ||
+          u.password
+        )
+          throw new Error('API sağlayıcı adresini kontrol et.');
+      }
+    }
   }
 }
 export function validateLinks(items: Item[]) {

@@ -65,13 +65,22 @@ export interface Item {
   anchorDay?: number;
   purchaseLines?: PurchaseLine[];
 }
+export interface CustomApiEntry {
+  id: string;
+  name: string;
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  enabled?: boolean;
+}
 export interface Settings {
   name: string;
   monthlyBudget: number;
   voiceReply: boolean;
   morningBriefing: boolean;
   notifications: boolean;
-  aiProvider: 'rules' | 'ollama' | 'gemini';
+  aiProvider: 'rules' | 'ollama' | 'gemini' | 'custom_chain';
+  customApiChain: CustomApiEntry[];
   model: string;
   endpoint: string;
   sttProvider: 'browser' | 'whisper';
@@ -180,6 +189,7 @@ export function emptyState(): State {
       morningBriefing: true,
       notifications: false,
       aiProvider: 'rules',
+      customApiChain: [],
       model: 'qwen3:8b',
       endpoint: 'http://localhost:11434',
       sttProvider: 'browser',

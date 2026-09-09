@@ -228,7 +228,7 @@ function App() {
       <div className="assistant-copy">
         <span className="label-with-icon">
           <Sparkles size={17} />
-          ROTA ASİSTAN{state.settings.aiProvider === 'gemini' ? ' · GEMINI' : state.settings.aiProvider === 'ollama' ? ' · OLLAMA' : ''}
+          ROTA ASİSTAN{state.settings.aiProvider === 'gemini' ? ' · GEMINI' : state.settings.aiProvider === 'ollama' ? ' · OLLAMA' : state.settings.aiProvider === 'custom_chain' ? ' · ÖZEL ZİNCİR' : ''}
         </span>
         <h2>
           {voice.processing
@@ -278,8 +278,8 @@ function App() {
             <span>
               <Sparkles size={14} />
               {busy
-                ? (state.settings.aiProvider === 'gemini' ? 'Gemini düşünüyor…' : 'Rota düşünüyor…')
-                : (state.settings.aiProvider === 'gemini' ? 'Rota · Gemini' : state.settings.aiProvider === 'ollama' ? 'Rota · Ollama' : 'Rota')}
+                ? (state.settings.aiProvider === 'gemini' ? 'Gemini düşünüyor…' : state.settings.aiProvider === 'custom_chain' ? 'Model düşünüyor…' : 'Rota düşünüyor…')
+                : (state.settings.aiProvider === 'gemini' ? 'Rota · Gemini' : state.settings.aiProvider === 'ollama' ? 'Rota · Ollama' : state.settings.aiProvider === 'custom_chain' ? 'Rota · Özel Zincir' : 'Rota')}
             </span>
             <div>
               {state.settings.voiceReply && (
@@ -660,7 +660,7 @@ function App() {
                 ? 'Alanını sıfırla'
                 : pending?.payload?.type === 'import'
                   ? 'Yedeği geri yükle'
-                  : `İşlem önizlemesi${pending?.source === 'assistant' && state.settings.aiProvider === 'gemini' ? ' · Gemini' : ''}`}
+                  : `İşlem önizlemesi${pending?.source === 'assistant' ? (state.settings.aiProvider === 'gemini' ? ' · Gemini' : state.settings.aiProvider === 'custom_chain' ? ' · Özel Model' : '') : ''}`}
             </AlertDialogTitle>
             <AlertDialogDescription>{pending?.title}</AlertDialogDescription>
           </AlertDialogHeader>
