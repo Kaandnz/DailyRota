@@ -130,6 +130,14 @@ export function applyOperations(
         )
           throw new Error('Bilinmeyen ayar.');
         state.settings = { ...state.settings, ...op.changes };
+        if (Array.isArray(state.settings.customApiChain)) {
+          state.settings.customApiChain = state.settings.customApiChain.map(
+            (entry) => ({
+              ...entry,
+              apiKey: '',
+            }),
+          );
+        }
         validateSettings(state.settings);
         break;
       }

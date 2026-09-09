@@ -5,7 +5,19 @@ import { validateSettings } from '../lib/core/validation';
 import {
   ChainAssistantProvider,
   testCustomApiConnection,
+  isGeminiEndpoint,
 } from '../lib/assistant/providers';
+import { applyOperations } from '../lib/core/engine';
+import {
+  setLocalApiKey,
+  getLocalApiKeys,
+  removeLocalApiKey,
+  populateLocalKeys,
+  sanitizeChainForStorage,
+  getEnvVarNameForEntry,
+  getEffectiveApiKey,
+  maskApiKey,
+} from '../lib/assistant/local-keys';
 
 function toUrlString(url: string | URL | Request): string {
   if (typeof url === 'string') return url;
@@ -418,4 +430,241 @@ void test('testCustomApiConnection verifies single API connection', async (t) =>
   // 3. Missing key
   const resNoKey = await testCustomApiConnection({ ...entry, apiKey: '' });
   assert.equal(resNoKey.ok, false);
+});
+
+void test('isGeminiEndpoint correctly distinguishes Google endpoints and other providers', () => {
+  assert.equal(
+    isGeminiEndpoint(
+      'https://generativelanguage.googleapis.com/v1beta',
+      'gemini-2.5-flash',
+    ),
+    true,
+  );
+  assert.equal(
+    isGeminiEndpoint(
+      'https://generativelanguage.googleapis.com/v1beta/openai',
+      'gemini-1.5-flash',
+    ),
+    true,
+  );
+  assert.equal(
+    isGeminiEndpoint(
+      'https://openrouter.ai/api/v1',
+      'google/gemini-2.5-flash',
+    ),
+    false,
+  );
+  assert.equal(
+    isGeminiEndpoint(
+      'https://api.groq.com/openai/v1',
+      'llama-3.3-70b-versatile',
+    ),
+    false,
+  );
+  assert.equal(isGeminiEndpoint('', 'gemini-2.5-flash'), true);
+});
+
+void test('Gemini connection uses CORS-friendly REST endpoint with query key', async (t) => {
+  const entry = {
+    id: 'gemini-1',
+    name: 'Google Gemini (API Key)',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.5-flash',
+    apiKey: 'AIzaSyFakeKey123',
+    enabled: true,
+  };
+
+  let capturedUrl = '';
+  let capturedHeaders: Record<string, string> = {};
+
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = toUrlString(url);
+      capturedHeaders = (init?.headers as Record<string, string>) || {};
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'test' }] } }],
+        }),
+        {
+          status: 200,
+        },
+      );
+    },
+  );
+
+  const res = await testCustomApiConnection(entry);
+  assert.equal(res.ok, true);
+  assert.ok(
+    capturedUrl.includes(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaSyFakeKey123',
+    ),
+  );
+  assert.equal(capturedHeaders['Authorization'], undefined);
+  assert.equal(capturedHeaders['Content-Type'], 'application/json');
+});
+
+void test('sanitizeChainForStorage removes API keys from all chain entries', () => {
+  const chain = [
+    {
+      id: 'p1',
+      name: 'P1',
+      endpoint: 'https://api.example.com',
+      model: 'm1',
+      apiKey: 'secret_key_1',
+      enabled: true,
+    },
+    {
+      id: 'p2',
+      name: 'P2',
+      endpoint: 'https://api.example.com',
+      model: 'm2',
+      apiKey: 'secret_key_2',
+      enabled: true,
+    },
+  ];
+
+  const sanitized = sanitizeChainForStorage(chain);
+  assert.equal(sanitized[0].apiKey, '');
+  assert.equal(sanitized[1].apiKey, '');
+  assert.equal(sanitized[0].name, 'P1');
+  assert.equal(sanitized[1].model, 'm2');
+});
+
+void test('Core engine settings operation strips API keys defense-in-depth', () => {
+  const state = makeState();
+  const next = applyOperations(state, [
+    {
+      type: 'settings',
+      changes: {
+        customApiChain: [
+          {
+            id: 'p1',
+            name: 'P1',
+            endpoint: 'https://api.example.com',
+            model: 'm1',
+            apiKey: 'super_secret_never_in_db',
+            enabled: true,
+          },
+        ],
+      },
+    },
+  ]);
+
+  assert.equal(next.settings.customApiChain[0].apiKey, '');
+  assert.equal(next.settings.customApiChain[0].id, 'p1');
+});
+
+void test('testCustomApiConnection maps fetch CORS error to helpful message', async (t) => {
+  const entry = {
+    id: 'groq-cors',
+    name: 'Groq',
+    endpoint: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    apiKey: 'gsk_test',
+    enabled: true,
+  };
+
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new TypeError('Failed to fetch');
+  });
+
+  const res = await testCustomApiConnection(entry);
+  assert.equal(res.ok, false);
+  assert.ok(res.message.includes('CORS'));
+});
+
+void test('local-keys functions set, get, remove, and populate keys with localStorage', () => {
+  const store: Record<string, string> = {};
+  const mockLocalStorage = {
+    getItem: (key: string) => store[key] || null,
+    setItem: (key: string, val: string) => {
+      store[key] = val;
+    },
+    removeItem: (key: string) => {
+      delete store[key];
+    },
+    clear: () => {
+      for (const k of Object.keys(store)) delete store[k];
+    },
+  };
+
+  const origWindow = (globalThis as unknown as { window?: unknown }).window;
+  (globalThis as unknown as { window: unknown }).window = {
+    localStorage: mockLocalStorage,
+  };
+
+  try {
+    assert.deepEqual(getLocalApiKeys(), {});
+
+    setLocalApiKey('api-1', 'secret-key-1');
+    assert.equal(getLocalApiKeys()['api-1'], 'secret-key-1');
+
+    const chain = [
+      {
+        id: 'api-1',
+        name: 'Gemini',
+        endpoint: 'https://generativelanguage.googleapis.com',
+        model: 'gemini-2.5-flash',
+        apiKey: '',
+        enabled: true,
+      },
+      {
+        id: 'api-2',
+        name: 'OpenRouter',
+        endpoint: 'https://openrouter.ai/api/v1',
+        model: 'llama',
+        apiKey: '',
+        enabled: true,
+      },
+    ];
+
+    const populated = populateLocalKeys(chain);
+    assert.equal(populated[0].apiKey, 'secret-key-1');
+    assert.equal(populated[1].apiKey, '');
+
+    removeLocalApiKey('api-1');
+    assert.equal(getLocalApiKeys()['api-1'], undefined);
+  } finally {
+    if (origWindow === undefined) {
+      delete (globalThis as unknown as { window?: unknown }).window;
+    } else {
+      (globalThis as unknown as { window: unknown }).window = origWindow;
+    }
+  }
+});
+
+void test('getEnvVarNameForEntry correctly resolves corresponding env var names', () => {
+  assert.equal(
+    getEnvVarNameForEntry({ id: 'gemini-api', name: 'Google Gemini' }),
+    'NEXT_PUBLIC_GEMINI_API_KEY',
+  );
+  assert.equal(
+    getEnvVarNameForEntry({ id: 'openrouter', name: 'OpenRouter' }),
+    'NEXT_PUBLIC_OPENROUTER_API_KEY',
+  );
+  assert.equal(
+    getEnvVarNameForEntry({ id: 'groq', name: 'Groq' }),
+    'NEXT_PUBLIC_GROQ_API_KEY',
+  );
+  assert.equal(
+    getEnvVarNameForEntry({ id: 'openai', name: 'OpenAI' }),
+    'NEXT_PUBLIC_OPENAI_API_KEY',
+  );
+  assert.equal(
+    getEnvVarNameForEntry({ id: 'deepseek', name: 'DeepSeek' }),
+    'NEXT_PUBLIC_DEEPSEEK_API_KEY',
+  );
+});
+
+void test('getEffectiveApiKey reads from process.env and masks properly', () => {
+  process.env.NEXT_PUBLIC_GEMINI_API_KEY = 'AIzaSyTestKeyFromEnv123';
+  try {
+    const key = getEffectiveApiKey({ id: 'gemini-api', name: 'Google Gemini' });
+    assert.equal(key, 'AIzaSyTestKeyFromEnv123');
+    assert.equal(maskApiKey(key), 'AIza••••v123');
+  } finally {
+    delete process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+  }
 });

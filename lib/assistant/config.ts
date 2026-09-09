@@ -31,18 +31,25 @@ export interface CustomApiPreset {
 
 export const CUSTOM_API_PRESETS: CustomApiPreset[] = [
   {
-    id: 'groq',
-    name: 'Groq',
-    endpoint: 'https://api.groq.com/openai/v1',
-    model: 'llama-3.3-70b-versatile',
-    description: 'Hızlı yanıt süresi ve cömert ücretsiz kota.',
+    id: 'gemini-api',
+    name: 'Google Gemini (API Key)',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.5-flash',
+    description: 'Google AI Studio doğrudan API anahtarı (Tarayıcı & CORS destekli).',
   },
   {
     id: 'openrouter',
     name: 'OpenRouter',
     endpoint: 'https://openrouter.ai/api/v1',
     model: 'meta-llama/llama-3.3-70b-instruct:free',
-    description: 'Yüzlerce açık kaynak ve ticari model tek anahtarda.',
+    description: 'Yüzlerce açık kaynak ve ticari model tek anahtarda (CORS destekli).',
+  },
+  {
+    id: 'groq',
+    name: 'Groq',
+    endpoint: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    description: 'Hızlı yanıt süresi ve cömert ücretsiz kota.',
   },
   {
     id: 'openai',
@@ -59,10 +66,10 @@ export const CUSTOM_API_PRESETS: CustomApiPreset[] = [
     description: 'Ekonomik ve yetenekli DeepSeek-V3.',
   },
   {
-    id: 'gemini-api',
-    name: 'Google Gemini (API Key)',
-    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    model: 'gemini-2.5-flash',
-    description: 'Google AI Studio doğrudan API anahtarı.',
+    id: 'xai',
+    name: 'xAI (Grok)',
+    endpoint: 'https://api.x.ai/v1',
+    model: 'grok-2-latest',
+    description: 'Elon Musk xAI resmi Grok modeli (grok-2).',
   },
 ];

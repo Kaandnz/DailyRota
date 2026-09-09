@@ -3,6 +3,28 @@ import { applyOperations } from '../core/engine';
 import { today } from '../core/date';
 import { app, initAppCheck } from '../storage/firebase';
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
+import {
+  populateLocalKeys,
+  getLocalApiKeys,
+  getEffectiveApiKey,
+  getEnvVarNameForEntry,
+} from './local-keys';
+
+export function isGeminiEndpoint(endpoint: string, model: string): boolean {
+  const ep = endpoint.trim().toLowerCase();
+  const m = model.trim().toLowerCase();
+  if (
+    ep.includes('generativelanguage.googleapis.com') ||
+    ep.includes('googleapis.com')
+  ) {
+    return true;
+  }
+  if (!ep || ep.includes('google')) {
+    return m.startsWith('gemini');
+  }
+  return false;
+}
+
 export interface AssistantProvider {
   interpret(text: string, state: State, context: Context): Promise<Plan>;
 }
@@ -251,7 +273,9 @@ export class OllamaProvider implements AssistantProvider {
 
 export class ChainAssistantProvider implements AssistantProvider {
   async interpret(text: string, state: State, context: Context): Promise<Plan> {
-    const chain = (state.settings.customApiChain || []).filter(
+    const rawChain = state.settings.customApiChain || [];
+    const chainWithKeys = populateLocalKeys(rawChain);
+    const chain = chainWithKeys.filter(
       (entry) =>
         entry.enabled !== false &&
         typeof entry.apiKey === 'string' &&
@@ -262,7 +286,7 @@ export class ChainAssistantProvider implements AssistantProvider {
 
     if (chain.length === 0) {
       throw new Error(
-        'Özel API zincirinde etkin bir sağlayıcı bulunamadı. Lütfen Profil > Asistan ayarlarından bir API anahtarı ekleyin veya Rota komut motoruna geçin.',
+        'Özel API zincirinde etkin bir sağlayıcı bulunamadı. Lütfen Profil > Asistan ayarlarından bir API anahtarı ekleyin.',
       );
     }
 
@@ -298,108 +322,163 @@ export class ChainAssistantProvider implements AssistantProvider {
     state: State,
     context: Context,
   ): Promise<Plan> {
-    let baseUrl = entry.endpoint.trim().replace(/\/+$/, '');
-    if (!baseUrl.endsWith('/chat/completions')) {
-      baseUrl = `${baseUrl}/chat/completions`;
-    }
+    let rawContent = '';
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${entry.apiKey.trim()}`,
-      'HTTP-Referer': 'https://dailyrota.web.app',
-      'X-Title': 'DailyRota',
-    };
-
-    const payload = {
-      model: entry.model.trim(),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: text },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.1,
-    };
-
-    let response: Response;
-    try {
-      response = await fetch(baseUrl, {
-        method: 'POST',
-        headers,
-        signal: AbortSignal.timeout(25000),
-        body: JSON.stringify(payload),
-      });
-    } catch (netErr: unknown) {
-      const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
-      throw new Error(`Bağlantı hatası: ${netMsg}`);
-    }
-
-    if (!response.ok && response.status === 400) {
+    if (isGeminiEndpoint(entry.endpoint, entry.model)) {
+      const cleanModel =
+        entry.model.trim().replace(/^models\//, '') || 'gemini-2.5-flash';
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${entry.apiKey.trim()}`;
+      let response: Response;
       try {
-        const errClone = response.clone();
-        const errJson = await errClone.json();
-        const errMsg = JSON.stringify(errJson).toLowerCase();
-        if (
-          errMsg.includes('response_format') ||
-          errMsg.includes('json_object')
-        ) {
-          const fallbackPayload = {
-            model: entry.model.trim(),
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: text },
-            ],
-            temperature: 0.1,
-          };
-          response = await fetch(baseUrl, {
-            method: 'POST',
-            headers,
-            signal: AbortSignal.timeout(25000),
-            body: JSON.stringify(fallbackPayload),
-          });
+        response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(25000),
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text }] }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1,
+            },
+          }),
+        });
+      } catch (netErr: unknown) {
+        const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+        if (netMsg.toLowerCase().includes('fetch')) {
+          throw new Error('Bağlantı kurulamadı (CORS engeli veya ağ hatası).');
         }
-      } catch {
-        // ignore clone error
+        throw new Error(`Bağlantı hatası: ${netMsg}`);
       }
-    }
 
-    if (!response.ok) {
-      let detail = '';
+      if (!response.ok) {
+        let detail = '';
+        try {
+          const errData = (await response.json()) as { error?: { message?: string } } | null;
+          detail = errData?.error?.message || '';
+        } catch {
+          detail = await response.text().catch(() => '');
+        }
+        if (response.status === 400 && detail.includes('API_KEY_INVALID')) {
+          throw new Error('Geçersiz Gemini API anahtarı (400)');
+        }
+        if (response.status === 429) {
+          throw new Error('Gemini API kotası aşıldı (429 Rate Limit)');
+        }
+        throw new Error(`HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`);
+      }
+
+      const data = (await response.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      rawContent = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    } else {
+      let baseUrl = entry.endpoint.trim().replace(/\/+$/, '');
+      if (!baseUrl.endsWith('/chat/completions')) {
+        baseUrl = `${baseUrl}/chat/completions`;
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${entry.apiKey.trim()}`,
+      };
+
+      const payload = {
+        model: entry.model.trim(),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: text },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.1,
+      };
+
+      let response: Response;
       try {
-        const errData = (await response.json()) as {
-          error?: { message?: string };
-          message?: string;
-        } | null;
-        detail =
-          errData?.error?.message ||
-          errData?.message ||
-          JSON.stringify(errData);
-      } catch {
-        detail = await response.text().catch(() => '');
+        response = await fetch(baseUrl, {
+          method: 'POST',
+          headers,
+          signal: AbortSignal.timeout(25000),
+          body: JSON.stringify(payload),
+        });
+      } catch (netErr: unknown) {
+        const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+        if (netMsg.toLowerCase().includes('fetch')) {
+          throw new Error(`Bağlantı kurulamadı (CORS engeli): ${entry.name} sunucusu doğrudan tarayıcıdan erişime izin vermedi.`);
+        }
+        throw new Error(`Bağlantı hatası: ${netMsg}`);
       }
 
-      if (response.status === 401 || response.status === 403) {
+      if (!response.ok && response.status === 400) {
+        try {
+          const errClone = response.clone();
+          const errJson = await errClone.json();
+          const errMsg = JSON.stringify(errJson).toLowerCase();
+          if (
+            errMsg.includes('response_format') ||
+            errMsg.includes('json_object')
+          ) {
+            const fallbackPayload = {
+              model: entry.model.trim(),
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: text },
+              ],
+              temperature: 0.1,
+            };
+            response = await fetch(baseUrl, {
+              method: 'POST',
+              headers,
+              signal: AbortSignal.timeout(25000),
+              body: JSON.stringify(fallbackPayload),
+            });
+          }
+        } catch {
+          // ignore clone error
+        }
+      }
+
+      if (!response.ok) {
+        let detail = '';
+        try {
+          const errData = (await response.json()) as {
+            error?: { message?: string };
+            message?: string;
+          } | null;
+          detail =
+            errData?.error?.message ||
+            errData?.message ||
+            JSON.stringify(errData);
+        } catch {
+          detail = await response.text().catch(() => '');
+        }
+
+        if (response.status === 401 || response.status === 403) {
+          throw new Error(
+            `Geçersiz API anahtarı veya yetki hatası (${response.status})`,
+          );
+        }
+        if (response.status === 429) {
+          throw new Error(`Kota veya istek sınırı aşıldı (429)`);
+        }
+        if (response.status >= 500) {
+          throw new Error(`Sunucu hatası (${response.status})`);
+        }
         throw new Error(
-          `Geçersiz API anahtarı veya yetki hatası (${response.status})`,
+          `HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`,
         );
       }
-      if (response.status === 429) {
-        throw new Error(`Kota veya istek sınırı aşıldı (429)`);
-      }
-      if (response.status >= 500) {
-        throw new Error(`Sunucu hatası (${response.status})`);
-      }
-      throw new Error(
-        `HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`,
-      );
+
+      const data = (await response.json()) as {
+        choices?: Array<{
+          message?: { content?: string };
+        }>;
+      };
+      rawContent = data.choices?.[0]?.message?.content || '';
     }
 
-    const data = (await response.json()) as {
-      choices?: Array<{
-        message?: { content?: string };
-      }>;
-    };
-
-    let rawContent = data.choices?.[0]?.message?.content || '';
     if (!rawContent) {
       throw new Error('Modelden boş yanıt alındı.');
     }
@@ -458,9 +537,60 @@ export class ChainAssistantProvider implements AssistantProvider {
 export async function testCustomApiConnection(
   entry: CustomApiEntry,
 ): Promise<{ ok: boolean; message: string }> {
-  if (!entry.apiKey || !entry.apiKey.trim()) {
-    return { ok: false, message: 'Lütfen önce bir API anahtarı girin.' };
+  const activeKey =
+    getEffectiveApiKey(entry) ||
+    entry.apiKey?.trim() ||
+    getLocalApiKeys()[entry.id]?.trim() ||
+    '';
+  if (!activeKey) {
+    const envVar = getEnvVarNameForEntry(entry);
+    return {
+      ok: false,
+      message: `.env dosyasında ${envVar} bulunamadı. Lütfen .env.local dosyasına ekleyin.`,
+    };
   }
+
+  if (isGeminiEndpoint(entry.endpoint, entry.model)) {
+    const cleanModel =
+      entry.model.trim().replace(/^models\//, '') || 'gemini-2.5-flash';
+    const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${activeKey}`;
+    try {
+      const res = await fetch(testUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'test' }] }],
+          generationConfig: { maxOutputTokens: 5 },
+        }),
+      });
+
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errJson = (await res.json()) as { error?: { message?: string } } | null;
+          detail = errJson?.error?.message || '';
+        } catch {
+          detail = await res.text().catch(() => '');
+        }
+        if (res.status === 400 && detail.includes('API_KEY_INVALID')) {
+          return { ok: false, message: 'Geçersiz Gemini API anahtarı (400).' };
+        }
+        return {
+          ok: false,
+          message: `HTTP ${res.status}: ${detail.slice(0, 100) || 'Bağlantı hatası'}`,
+        };
+      }
+      return { ok: true, message: 'Bağlantı ve model doğrulaması başarılı!' };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.toLowerCase().includes('fetch')) {
+        return { ok: false, message: 'CORS engeli: Tarayıcı isteği engelledi.' };
+      }
+      return { ok: false, message: `Bağlantı hatası: ${msg.slice(0, 100)}` };
+    }
+  }
+
   let baseUrl = entry.endpoint.trim().replace(/\/+$/, '');
   if (!baseUrl.endsWith('/chat/completions')) {
     baseUrl = `${baseUrl}/chat/completions`;
@@ -470,9 +600,7 @@ export async function testCustomApiConnection(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${entry.apiKey.trim()}`,
-        'HTTP-Referer': 'https://dailyrota.web.app',
-        'X-Title': 'DailyRota',
+        Authorization: `Bearer ${activeKey}`,
       },
       signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
@@ -485,22 +613,43 @@ export async function testCustomApiConnection(
     if (!res.ok) {
       let detail = '';
       try {
-        const errJson = (await res.json()) as {
-          error?: { message?: string };
-          message?: string;
-        } | null;
-        detail = errJson?.error?.message || errJson?.message || '';
+        const errJson = (await res.json()) as Record<string, unknown> | null;
+        if (errJson) {
+          if (typeof errJson.error === 'string') {
+            detail = errJson.error;
+          } else if (
+            errJson.error &&
+            typeof errJson.error === 'object' &&
+            'message' in errJson.error
+          ) {
+            detail = String(
+              (errJson.error as { message?: unknown }).message || '',
+            );
+          } else if (typeof errJson.message === 'string') {
+            detail = errJson.message;
+          } else if (typeof errJson.detail === 'string') {
+            detail = errJson.detail;
+          } else {
+            detail = JSON.stringify(errJson);
+          }
+        }
       } catch {
         detail = await res.text().catch(() => '');
       }
       return {
         ok: false,
-        message: `HTTP ${res.status}: ${detail.slice(0, 100) || 'Bağlantı hatası'}`,
+        message: `HTTP ${res.status}: ${detail.slice(0, 150) || 'Bağlantı hatası'}`,
       };
     }
     return { ok: true, message: 'Bağlantı ve model doğrulaması başarılı!' };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, message: `Bağlantı kurulamadı: ${msg.slice(0, 100)}` };
+    if (msg.toLowerCase().includes('fetch')) {
+      return {
+        ok: false,
+        message: 'CORS engeli: Sunucu doğrudan tarayıcı erişimine izin vermedi.',
+      };
+    }
+    return { ok: false, message: `Bağlantı hatası: ${msg.slice(0, 100)}` };
   }
 }

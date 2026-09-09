@@ -11,8 +11,6 @@ import {
   ArrowUp,
   ArrowDown,
   Plus,
-  Eye,
-  EyeOff,
   CheckCircle2,
   AlertCircle,
   LoaderCircle,
@@ -37,6 +35,13 @@ import {
   type CustomApiPreset,
 } from '@/lib/assistant/config';
 import { testCustomApiConnection } from '@/lib/assistant/providers';
+import {
+  populateLocalKeys,
+  sanitizeChainForStorage,
+  getEffectiveApiKey,
+  getEnvVarNameForEntry,
+  maskApiKey,
+} from '@/lib/assistant/local-keys';
 
 function createApiEntryId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -65,8 +70,11 @@ export function ProfileView({
       }
     });
   }, []);
-  const [settings, setSettings] = useState<Settings>(state.settings);
-  const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
+  const [settings, setSettings] = useState<Settings>(() => ({
+    ...state.settings,
+    customApiChain: populateLocalKeys(state.settings.customApiChain || []),
+  }));
+
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
     Record<string, { ok: boolean; message: string }>
@@ -190,8 +198,12 @@ export function ProfileView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                const cleanSettings: Settings = {
+                  ...settings,
+                  customApiChain: sanitizeChainForStorage(chain),
+                };
                 void act(
-                  [{ type: 'settings', changes: settings }],
+                  [{ type: 'settings', changes: cleanSettings }],
                   'Tercihlerin kaydedildi.',
                 );
               }}
@@ -394,6 +406,19 @@ export function ProfileView({
                             </p>
                           </div>
 
+                          <div
+                            className="notice"
+                            style={{
+                              borderLeft: '3px solid #10b981',
+                              background: 'rgba(16, 185, 129, 0.08)',
+                            }}
+                          >
+                            <ShieldCheck size={20} color="#10b981" />
+                            <p>
+                              <strong>.env Dosyası Güvencesi:</strong> API anahtarları arayüzden yazılmaz ve veritabanına asla gönderilmez; doğrudan <code>.env.local</code> dosyasından okunur. Buradan modellerin öncelik sırasını (↑ / ↓), etkinliğini ve model adlarını dilediğin gibi yönetebilirsin.
+                            </p>
+                          </div>
+
                           <div>
                             <div
                               style={{
@@ -469,7 +494,10 @@ export function ProfileView({
                               }}
                             >
                               {chain.map((entry, idx) => {
-                                const isKeyVisible = !!visibleKeys[entry.id];
+                                const envVarName = getEnvVarNameForEntry(entry);
+                                const effectiveKey = getEffectiveApiKey(entry);
+                                const hasKey = effectiveKey.length > 0;
+                                const maskedVal = maskApiKey(effectiveKey);
                                 const testRes = testResults[entry.id];
                                 return (
                                   <div
@@ -667,57 +695,100 @@ export function ProfileView({
                                       />
                                     </label>
 
-                                    <label className="form-field">
-                                      <span>API Anahtarı</span>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '6px',
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          fontSize: '12px',
+                                          fontWeight: 600,
+                                          color: 'var(--muted-foreground)',
+                                        }}
+                                      >
+                                        API Anahtarı (.env.local)
+                                      </span>
                                       <div
                                         style={{
                                           display: 'flex',
-                                          gap: '8px',
                                           alignItems: 'center',
+                                          justifyContent: 'space-between',
+                                          flexWrap: 'wrap',
+                                          gap: '8px',
+                                          padding: '10px 14px',
+                                          borderRadius: '8px',
+                                          background: hasKey
+                                            ? 'rgba(34, 197, 94, 0.08)'
+                                            : 'rgba(234, 179, 8, 0.08)',
+                                          border: `1px solid ${
+                                            hasKey
+                                              ? 'rgba(34, 197, 94, 0.25)'
+                                              : 'rgba(234, 179, 8, 0.25)'
+                                          }`,
+                                          fontSize: '13px',
                                         }}
                                       >
-                                        <Input
-                                          type={
-                                            isKeyVisible ? 'text' : 'password'
-                                          }
-                                          value={entry.apiKey}
-                                          placeholder="gsk_... veya sk-or-..."
-                                          onChange={(e) =>
-                                            updateEntry(
-                                              idx,
-                                              'apiKey',
-                                              e.target.value,
-                                            )
-                                          }
+                                        <div
                                           style={{
-                                            flex: 1,
-                                            fontFamily: isKeyVisible
-                                              ? 'inherit'
-                                              : 'monospace',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
                                           }}
-                                        />
-                                        <button
-                                          type="button"
-                                          className="secondary-button"
-                                          onClick={() =>
-                                            setVisibleKeys((prev) => ({
-                                              ...prev,
-                                              [entry.id]: !isKeyVisible,
-                                            }))
-                                          }
-                                          title={
-                                            isKeyVisible ? 'Gizle' : 'Göster'
-                                          }
-                                          style={{ padding: '8px 12px' }}
                                         >
-                                          {isKeyVisible ? (
-                                            <EyeOff size={16} />
+                                          <ShieldCheck
+                                            size={16}
+                                            color={
+                                              hasKey ? '#22c55e' : '#eab308'
+                                            }
+                                          />
+                                          <span>
+                                            Değişken:{' '}
+                                            <code
+                                              style={{
+                                                fontSize: '12px',
+                                                padding: '2px 6px',
+                                                borderRadius: '4px',
+                                                background:
+                                                  'rgba(128, 128, 128, 0.15)',
+                                                fontWeight: 600,
+                                              }}
+                                            >
+                                              {envVarName}
+                                            </code>
+                                          </span>
+                                        </div>
+                                        <div
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            fontWeight: 600,
+                                            color:
+                                              hasKey ? '#22c55e' : '#eab308',
+                                            fontSize: '12px',
+                                          }}
+                                        >
+                                          {hasKey ? (
+                                            <>
+                                              <CheckCircle2 size={15} />
+                                              <span>
+                                                .env dosyasında tanımlı ({maskedVal})
+                                              </span>
+                                            </>
                                           ) : (
-                                            <Eye size={16} />
+                                            <>
+                                              <AlertCircle size={15} />
+                                              <span>
+                                                .env.local dosyasına eklenmeli
+                                              </span>
+                                            </>
                                           )}
-                                        </button>
+                                        </div>
                                       </div>
-                                    </label>
+                                    </div>
 
                                     <div
                                       style={{
@@ -732,11 +803,15 @@ export function ProfileView({
                                       <button
                                         type="button"
                                         disabled={
-                                          testingId === entry.id ||
-                                          !entry.apiKey?.trim()
+                                          testingId === entry.id || !hasKey
                                         }
                                         onClick={() => void handleTest(entry)}
                                         className="secondary-button"
+                                        title={
+                                          hasKey
+                                            ? 'Bağlantıyı Test Et'
+                                            : `Önce .env.local dosyasına ${envVarName} ekleyin`
+                                        }
                                         style={{
                                           display: 'inline-flex',
                                           alignItems: 'center',

@@ -1,6 +1,6 @@
 # Rota — proje durumu ve ajan devri
 
-Son güncelleme: **9 Eylül 2026**. Durum: **Özel API Zinciri (Groq, OpenRouter, OpenAI, DeepSeek vb.), kullanıcı öncelik sıralaması & otomatik fallback desteği (ChainAssistantProvider), ayarlar UI yönetimi ve 139/139 test doğrulaması tamamlandı.**
+Son güncelleme: **9 Eylül 2026**. Durum: **API anahtarları kullanıcı isteği doğrultusunda arayüzden tamamen kaldırılarak `.env.local` ortam değişkenlerine (`NEXT_PUBLIC_GEMINI_API_KEY`, `NEXT_PUBLIC_OPENROUTER_API_KEY`, vb.) taşındı. Arayüzden yalnızca model sıralaması (↑ / ↓), model adı ve etkinlik ayarlanabiliyor. 147/147 test, typecheck, oxlint ve build tam başarıyla doğrulandı.**
 
 ## Nereden devam edilmeli?
 
@@ -60,8 +60,17 @@ Bu teslim için beklenen kullanıcı ayarı veya açık yayın engeli yok. Yeni 
 
 ## Son doğrulama kanıtı
 
-- **139/139 test geçti (`npm test`):**
+- **147/147 test geçti (`npm test`):**
   - Çekirdek işlemler, verilen Türkçe örnekler, tam günlük akış.
+  - API anahtarlarının `.env.local` ortam değişkenlerinden okunması ve veritabanına kaydedilmeme testleri:
+    - `getEnvVarNameForEntry` ile model sağlayıcısına özel değişken eşlemesi (`NEXT_PUBLIC_GEMINI_API_KEY`, `NEXT_PUBLIC_OPENROUTER_API_KEY`, vb.).
+    - `getEffectiveApiKey` ve `maskApiKey` ile güvenli değer okuma ve maskeli gösterim.
+    - `sanitizeChainForStorage` ile tüm zincir anahtarlarının arındırılması.
+    - `lib/core/engine.ts` ayar mutasyonlarında `apiKey: ""` ile derinlemesine savunma (defense-in-depth).
+  - Tarayıcı CORS ve endpoint ayrıştırma testleri:
+    - `isGeminiEndpoint` ayrımı: Google AI Studio vs üçüncü parti sağlayıcılar (OpenRouter, Groq).
+    - Gemini bağlantısının `?key=...` ve `Content-Type: application/json` ile çağrılıp `Authorization: Bearer` preflight 403 engeline takılmaması.
+    - CORS kaynaklı `fetch` ağ hatalarının kullanıcı dostu Türkçe mesaja dönüştürülmesi.
   - Özel API zinciri ve çoklu sağlayıcı öncelik/fallback testleri (`tests/chain-provider.test.ts`):
     - Boş veya pasif zincirde bilgilendirici Türkçe hata fırlatma.
     - Birincil sağlayıcının başarıyla çağrılıp doğrulanan plan üretmesi.
