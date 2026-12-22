@@ -234,7 +234,9 @@
   background: var(--button);
   color: var(--on-button);
   font-weight: 640;
-  box-shadow: var(--lift);
+  box-shadow:
+    0 0 0 3px var(--bg),
+    var(--lift);
 }
 .avatar {
   position: relative;

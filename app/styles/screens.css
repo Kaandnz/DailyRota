@@ -202,13 +202,13 @@
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 0 16px;
 }
-.pills li {
+.pills label {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 46px;
 }
-.pills li > span:last-child {
+.pills label > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

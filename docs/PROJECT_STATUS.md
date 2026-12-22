@@ -40,11 +40,13 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 - **Bildirim:** hatırlatma, uygulama kapalı özeti, bir kez gösterme ve Türkçe sesli yanıt gerçek Chrome’da denendi. Uygulama kuruldu, açıldı ve kaldırıldı.
 - **Gemini** canlıda gerçek istekle denendi; kota doluyken yerleşik motora geçti. **Ollama** sunucusuna bağlanıldı; makinede yüklü model olmadığından yanıt akışı aynı arayüzü taklit eden sunucuyla denendi.
 - 320–1920 piksel arasında on genişlikte 21 sayfada taşma yok. Metin kontrastı üç renkte ve iki temada en az 4,5:1.
+- **Dokunmatik tur:** Android kimliği ve gerçek dokunma olaylarıyla (360×740, klavye açıkken 360×430, yatay 740×360) sekmeler, form, asistan, onay, geri tuşu ve geri alma denendi. Çıkan üç kusur düzeltildi: ana sayfada alınan ürünün geri alınamaması, yatayda “Ekle” düğmesinin zeminde kaybolması, dar “Ekle” bağlantısı.
+- **Canlı veritabanı** girişsiz okuma, listeleme ve yazmayı 403 ile reddediyor.
 - Hesap açma, çıkış, giriş ve misafir kayıtlarını taşıma yerel Auth emülatöründe denendi. Canlı Firestore’a yazma ve okuma, var olan isimsiz bir oturumla denendi.
 
 ## Denenmeyenler ve sınırlar
 
-- Fiziksel Android veya iPhone üzerinde denenmedi; yukarıdaki ses, bildirim ve kurulum denemeleri masaüstü Chrome’dadır.
+- Fiziksel Android veya iPhone üzerinde denenmedi; yukarıdaki ses, bildirim, kurulum ve dokunma denemeleri masaüstü Chrome’dadır.
 - Firestore emülatör testi (`npm run test:firebase`) bu yenilemede çalıştırılmadı: Java 21+ ve emülatör dosyası gerekiyor. `firestore.rules` değişmedi.
 - Hatırlatmalar uygulama açıkken gelir. Kapalıyken kesin hatırlatma için takvim aktarımı var; sunucudan push yok.
 - Alan başına 3.000 kayıt, 850.000 karakter ve son 100 işlem. Garanti belgeleri bağlantı olarak tutulur, dosya yüklenmez.

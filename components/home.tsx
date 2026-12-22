@@ -523,13 +523,21 @@ function ShoppingPeek({ props }: { props: ViewProps }) {
       <ul className="pills">
         {open.slice(0, 8).map((item) => (
           <li key={item.id}>
-            <Tick
-              square
-              checked={false}
-              label={`${item.title}: alındı`}
-              onChange={() => toggleItem(item, act)}
-            />
-            <span>{item.title}</span>
+            <label>
+              <Tick
+                square
+                checked={false}
+                label={`${item.title}: alındı`}
+                // Ürün bu listeden kalkar; geri alınabilsin diye bildirim gösterilir.
+                onChange={() =>
+                  act(
+                    [{ type: 'complete', id: item.id }],
+                    `${item.title} sepete kondu`,
+                  )
+                }
+              />
+              <span>{item.title}</span>
+            </label>
           </li>
         ))}
       </ul>

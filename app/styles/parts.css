@@ -238,6 +238,10 @@
   gap: 12px;
   min-height: 44px;
 }
+.section-head .link-button {
+  justify-content: flex-end;
+  min-width: 44px;
+}
 .section-head h2 {
   font-size: 21px;
   font-weight: 700;
