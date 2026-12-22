@@ -34,6 +34,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 - 277 birim testi, `typecheck`, `lint` ve `build` temiz. `functions/` ayrı derlendi, tip hatası yok.
 - Tarayıcıda denenenler: 17 kayıt türünün eklenmesi, düzenleme, silme, geri alma, ödeme ve taksit, tahsilat, transfer ve bakiye, alışverişi bitirme, stok, alışkanlık, hedef, takvim, araç, arama, geçmiş, yedek alma ve yükleme, CSV, ICS, asistan ayarları, geri tuşu. 320, 375, 768 ve 1280 piksel; açık ve koyu tema. 2.500 kayıtla sayfa geçişleri 0,3 saniyenin altında (geliştirme sürümü).
 - Üretim derlemesinde: sunucu kapalıyken açılış, çevrimdışı kayıt ve yeniden açılış, kısayolla form açma, yeni sürüm bildirimi ve geçişi.
+- **Canlı site** (`51926c7` yayını) geçici profilli masaüstü Edge ile denendi: service worker etkin, 21 dosya önbellekte, tarayıcı kurulum engeli bildirmiyor, asistanla kayıt ve bağlantı kesikken açılış çalışıyor, konsolda hata yok. Önbellek ve güvenlik başlıkları doğru.
 - Hesap açma, çıkış, giriş ve misafir kayıtlarını taşıma yerel Auth emülatöründe denendi. Canlı Firestore’a yazma ve okuma, var olan isimsiz bir oturumla denendi.
 
 ## Denenmeyenler ve sınırlar
