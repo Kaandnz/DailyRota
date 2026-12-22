@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { onPopState } from './history';
 
 /**
  * Android geri tuşu ve tarayıcının geri düğmesi önce en üstteki paneli kapatır.
@@ -21,7 +22,7 @@ function guard() {
 function listen() {
   if (listening) return;
   listening = true;
-  window.addEventListener('popstate', () => {
+  onPopState(() => {
     if (skip) {
       skip = false;
       return;

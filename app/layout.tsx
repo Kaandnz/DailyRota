@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { backScript } from '@/hooks/history';
 import { themeScript } from '@/hooks/use-device';
 
 const title = 'Rota: paran, planların ve evin tek yerde';
@@ -52,6 +53,7 @@ export default function RootLayout({
           type="font/woff2"
           crossOrigin="anonymous"
         />
+        <script dangerouslySetInnerHTML={{ __html: backScript }} />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>{children}</body>

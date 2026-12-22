@@ -32,7 +32,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 
 ## Doğrulama
 
-- 290 birim testi, `typecheck`, `lint` ve `build` temiz. `functions/` ayrı derlendi, tip hatası yok.
+- 292 birim testi, `typecheck`, `lint` ve `build` temiz. `functions/` ayrı derlendi, tip hatası yok.
 - Tarayıcıda denenenler: 17 kayıt türünün eklenmesi, düzenleme, silme, geri alma, ödeme ve taksit, tahsilat, transfer ve bakiye, alışverişi bitirme, stok, alışkanlık, hedef, takvim, araç, arama, geçmiş, yedek alma ve yükleme, CSV, ICS, asistan ayarları, geri tuşu. 320, 375, 768 ve 1280 piksel; açık ve koyu tema. 2.500 kayıtla sayfa geçişleri 0,3 saniyenin altında (geliştirme sürümü).
 - Üretim derlemesinde: sunucu kapalıyken açılış, çevrimdışı kayıt ve yeniden açılış, kısayolla form açma, yeni sürüm bildirimi ve geçişi.
 - **Canlı site** (`51926c7` yayını) geçici profilli masaüstü Edge ile denendi: service worker etkin, 21 dosya önbellekte, tarayıcı kurulum engeli bildirmiyor, asistanla kayıt ve bağlantı kesikken açılış çalışıyor, konsolda hata yok. Önbellek ve güvenlik başlıkları doğru.
@@ -41,6 +41,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 - **Gemini** canlıda gerçek istekle denendi; kota doluyken yerleşik motora geçti. **Ollama** sunucusuna bağlanıldı; makinede yüklü model olmadığından yanıt akışı aynı arayüzü taklit eden sunucuyla denendi.
 - 320–1920 piksel arasında on genişlikte 21 sayfada taşma yok. Metin kontrastı üç renkte ve iki temada en az 4,5:1.
 - **Dokunmatik tur:** Android kimliği ve gerçek dokunma olaylarıyla (360×740, klavye açıkken 360×430, yatay 740×360) sekmeler, form, asistan, onay, geri tuşu ve geri alma denendi. Çıkan üç kusur düzeltildi: ana sayfada alınan ürünün geri alınamaması, yatayda “Ekle” düğmesinin zeminde kaybolması, dar “Ekle” bağlantısı.
+- **Bütün özellikler yayın derlemesinde yeniden denendi** (telefon ve bilgisayar genişliği, 39’ar adım): 17 kayıt türü, düzenleme, ödeme, tahsilat, hedef, stok, alışverişi bitirme, araç, bütçe, takvim, arama, silme, geri alma, yedek, CSV, ICS, 17 sayfa. Çıkan ciddi hata düzeltildi: bildirime dokunup sekme değiştirdikten sonra bir panel kapatılınca sayfa ham `/index.txt` dosyasına gidiyordu (`hooks/history.ts`). Bu hata `npm run dev` ile görünmez; gezinme değişikliklerini `npm run build` çıktısında dene.
 - **Canlı veritabanı** girişsiz okuma, listeleme ve yazmayı 403 ile reddediyor.
 - Hesap açma, çıkış, giriş ve misafir kayıtlarını taşıma yerel Auth emülatöründe denendi. Canlı Firestore’a yazma ve okuma, var olan isimsiz bir oturumla denendi.
 

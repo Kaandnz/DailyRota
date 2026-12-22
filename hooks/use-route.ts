@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { onPopState } from './history';
 import { takeGuard } from './use-back';
 
 export type Page = 'home' | 'finance' | 'plan' | 'house' | 'profile';
@@ -52,10 +53,10 @@ export function useRoute() {
   useEffect(() => {
     const sync = () => setRoute(readRoute(window.location.hash));
     sync();
-    window.addEventListener('popstate', sync);
+    const stop = onPopState(sync);
     window.addEventListener('hashchange', sync);
     return () => {
-      window.removeEventListener('popstate', sync);
+      stop();
       window.removeEventListener('hashchange', sync);
     };
   }, []);
