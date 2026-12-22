@@ -12,6 +12,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 
 ## Kullanıcı kararları
 
+- **Mavi, krem ve macenta palet beğenilmedi, masaüstü görünümü yetersiz bulundu (22 Aralık 2026).** O renklere dönme.
 - **Firebase adresinde kalınacak.** Yeni Sites yayını açma; `.openai/hosting.json` eski kaydı korur.
 - **Firebase konsol ayarlarını kullanıcı yapar.** Gerekeni tarif et, konsolu değiştirme.
 - **Model anahtarları Secret Manager + Cloud Function’da kalır;** başkaları asistanı kullanabilsin ama anahtarı görmesin. Anahtar arayüzden girilmez, veritabanına yazılmaz.
@@ -22,7 +23,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 ## 22 Aralık 2026 yenilemesi
 
 - **Kayıtlar önce cihazda.** Her işlem anında uygulanır, IndexedDB’ye yazılır, arkadan eşitlenir. İki cihazdaki değişiklikler üç yönlü birleştirilir. Hesapsız kullanımda artık isimsiz Firebase kullanıcısı açılmaz; eski isimsiz oturumlar çalışmaya devam eder, oturum kaybolursa kayıtlar cihazda sürer.
-- **Yeni arayüz.** Deniz haritası fikri: günün işleri tek rota çizgisi üzerinde. Açık ve koyu tema, 320 pikselden masaüstüne kadar. Tailwind, shadcn ve 14 kullanılmayan paket kaldırıldı.
+- **Yeni arayüz.** Günün işleri tek rota çizgisi üzerinde. Varsayılan renk çam yeşili ve turuncu; Profil’den Erik ve Grafit seçilebilir. Masaüstünde koyu yan menü, üstte komut çubuğu ve paneller var. Açık ve koyu tema, 320 pikselden masaüstüne kadar. Tailwind, shadcn ve 14 kullanılmayan paket kaldırıldı.
 - **Yeni yetenekler.** Günlük harcama payı, geçen ayla karşılaştırmalı grafik, reyonlu alışveriş ve tek giderle kapatma, gider adından kategori tahmini, hedef hızı, genel arama (Ctrl+K), her işlemde “Geri al”, CSV aktarımı.
 - **Asistan motoru yeniden yazıldı.** Yazıyla söylenen tutarlar, doğal tarih ve saat, soru yanıtları, son kayda kısa düzeltmeler, tek cümlede birden çok istek.
 - **PWA.** Simgeler, manifest, kısayollar, paylaşım hedefi, çevrimdışı önbellek, güncelleme bildirimi, uygulama simgesinde sayı, service worker üzerinden bildirim.
@@ -31,15 +32,19 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 
 ## Doğrulama
 
-- 277 birim testi, `typecheck`, `lint` ve `build` temiz. `functions/` ayrı derlendi, tip hatası yok.
+- 290 birim testi, `typecheck`, `lint` ve `build` temiz. `functions/` ayrı derlendi, tip hatası yok.
 - Tarayıcıda denenenler: 17 kayıt türünün eklenmesi, düzenleme, silme, geri alma, ödeme ve taksit, tahsilat, transfer ve bakiye, alışverişi bitirme, stok, alışkanlık, hedef, takvim, araç, arama, geçmiş, yedek alma ve yükleme, CSV, ICS, asistan ayarları, geri tuşu. 320, 375, 768 ve 1280 piksel; açık ve koyu tema. 2.500 kayıtla sayfa geçişleri 0,3 saniyenin altında (geliştirme sürümü).
 - Üretim derlemesinde: sunucu kapalıyken açılış, çevrimdışı kayıt ve yeniden açılış, kısayolla form açma, yeni sürüm bildirimi ve geçişi.
 - **Canlı site** (`51926c7` yayını) geçici profilli masaüstü Edge ile denendi: service worker etkin, 21 dosya önbellekte, tarayıcı kurulum engeli bildirmiyor, asistanla kayıt ve bağlantı kesikken açılış çalışıyor, konsolda hata yok. Önbellek ve güvenlik başlıkları doğru.
+- **Gerçek ses:** Türkçe konuşma üretilip Chrome’un ses tanımasına verildi; 16 cümlenin 13’ü doğru kaydedildi veya yanıtlandı, kalan üçünde tanıma sözü yanlış ya da eksik yazdı. Whisper yolu gerçek kayıtla (16 kHz tek kanal WAV) denendi.
+- **Bildirim:** hatırlatma, uygulama kapalı özeti, bir kez gösterme ve Türkçe sesli yanıt gerçek Chrome’da denendi. Uygulama kuruldu, açıldı ve kaldırıldı.
+- **Gemini** canlıda gerçek istekle denendi; kota doluyken yerleşik motora geçti. **Ollama** sunucusuna bağlanıldı; makinede yüklü model olmadığından yanıt akışı aynı arayüzü taklit eden sunucuyla denendi.
+- 320–1920 piksel arasında on genişlikte 21 sayfada taşma yok. Metin kontrastı üç renkte ve iki temada en az 4,5:1.
 - Hesap açma, çıkış, giriş ve misafir kayıtlarını taşıma yerel Auth emülatöründe denendi. Canlı Firestore’a yazma ve okuma, var olan isimsiz bir oturumla denendi.
 
 ## Denenmeyenler ve sınırlar
 
-- Gerçek telefonda kurulum, gerçek mikrofon, cihazın Türkçe sesi ve gelen bildirim denenmedi (deneme tarayıcısı mikrofon ve bildirime izin vermiyor). Gemini, Ollama ve Whisper canlı denenmedi; bağdaştırıcı testleri geçiyor.
+- Fiziksel Android veya iPhone üzerinde denenmedi; yukarıdaki ses, bildirim ve kurulum denemeleri masaüstü Chrome’dadır.
 - Firestore emülatör testi (`npm run test:firebase`) bu yenilemede çalıştırılmadı: Java 21+ ve emülatör dosyası gerekiyor. `firestore.rules` değişmedi.
 - Hatırlatmalar uygulama açıkken gelir. Kapalıyken kesin hatırlatma için takvim aktarımı var; sunucudan push yok.
 - Alan başına 3.000 kayıt, 850.000 karakter ve son 100 işlem. Garanti belgeleri bağlantı olarak tutulur, dosya yüklenmez.
@@ -47,7 +52,7 @@ Son güncelleme: **22 Aralık 2026**. Durum: arayüz, veri katmanı ve yerleşik
 
 ## Sıradaki adımlar
 
-1. Uygulamayı gerçek bir Android ve iPhone’a kurup mikrofonu ve bildirimi denemek.
+1. Uygulamayı gerçek bir Android ve iPhone’a kurup kısa bir deneme yapmak.
 2. Bulut kasası isteniyorsa: Blaze planı, `functions:secrets:set`, `firebase deploy --only functions` (README’de).
 3. Java 21+ olan bir makinede `npm run test:firebase`.
 

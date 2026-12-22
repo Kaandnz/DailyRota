@@ -4,6 +4,15 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 /** Cihaza özel görünüm tercihi; hesaba yazılmaz. */
 export type Theme = 'system' | 'light' | 'dark';
 export const THEME_KEY = 'rota-tema';
+/** Uygulamanın ana rengi; değerler `app/styles/base.css` içindedir. */
+export type Tone = 'cam' | 'erik' | 'grafit';
+export const TONE_KEY = 'rota-renk';
+// Tarayıcı çubuğu üst alanla aynı renkte olsun: [açık, koyu].
+const bars: Record<Tone, [string, string]> = {
+  cam: ['#0f4332', '#124534'],
+  erik: ['#4b1c40', '#4f2044'],
+  grafit: ['#20252b', '#262c33'],
+};
 const themeListeners = new Set<() => void>();
 const readTheme = (): Theme => {
   try {
@@ -14,25 +23,36 @@ const readTheme = (): Theme => {
   }
 };
 /** Sayfa çizilmeden önce çalışır; koyu temada beyaz parlamayı önler. */
-export const themeScript = `(function(){try{var t=localStorage.getItem('${THEME_KEY}');var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.dataset.theme=d?'dark':'light';var m=document.querySelector('meta[name=theme-color]');if(m)m.content=d?'#10303f':'#d3e8f1'}catch(e){}addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__rotaInstall=e;dispatchEvent(new Event('rota-install'))})})()`;
+export const themeScript = `(function(){try{var b=${JSON.stringify(bars)};var t=localStorage.getItem('${THEME_KEY}');var c=localStorage.getItem('${TONE_KEY}');if(!b[c])c='cam';var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.dataset.theme=d?'dark':'light';r.dataset.renk=c;var m=document.querySelector('meta[name=theme-color]');if(m)m.content=b[c][d?1:0]}catch(e){}addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__rotaInstall=e;dispatchEvent(new Event('rota-install'))})})()`;
+const readTone = (): Tone => {
+  try {
+    const value = localStorage.getItem(TONE_KEY);
+    return value === 'erik' || value === 'grafit' ? value : 'cam';
+  } catch {
+    return 'cam';
+  }
+};
 function applyTheme() {
   const theme = readTheme();
+  const tone = readTone();
   const dark =
     theme === 'dark' ||
     (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.renk = tone;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', dark ? '#10303f' : '#d3e8f1');
+    ?.setAttribute('content', bars[tone][dark ? 1 : 0]);
 }
+const subscribeTheme = (listener: () => void) => {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+};
 export function useTheme(): [Theme, (theme: Theme) => void] {
   const theme = useSyncExternalStore<Theme>(
-    (listener) => {
-      themeListeners.add(listener);
-      return () => {
-        themeListeners.delete(listener);
-      };
-    },
+    subscribeTheme,
     readTheme,
     () => 'system',
   );
@@ -53,6 +73,24 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
     for (const listener of themeListeners) listener();
   }, []);
   return [theme, change];
+}
+
+export function useTone(): [Tone, (tone: Tone) => void] {
+  const tone = useSyncExternalStore<Tone>(
+    subscribeTheme,
+    readTone,
+    () => 'cam',
+  );
+  const change = useCallback((next: Tone) => {
+    try {
+      localStorage.setItem(TONE_KEY, next);
+    } catch {
+      /* Depolama kapalıysa tercih bu oturumla sınırlı kalır. */
+    }
+    applyTheme();
+    for (const listener of themeListeners) listener();
+  }, []);
+  return [tone, change];
 }
 
 interface InstallEvent extends Event {

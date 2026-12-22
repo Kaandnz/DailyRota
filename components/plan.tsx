@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { CalendarArrowDown, Check, Plus } from 'lucide-react';
-import { Chips, MoneyInput, TextInput } from '@/components/ui/fields';
+import { Chips, MoneyInput, TextInput, Tick } from '@/components/ui/fields';
 import type { Item } from '@/lib/core/types';
 import {
   addDays,
@@ -31,6 +31,8 @@ import {
   Meter,
   MonthNav,
   Rows,
+  Section,
+  Split,
   measure,
   toggleHabit,
   type ViewProps,
@@ -82,8 +84,64 @@ function Agenda({ props }: { props: ViewProps }) {
         Yapılacak işlerin ve randevuların burada güne göre sıralanır.
       </Empty>
     );
+  const habits = state.items.filter((i) => i.kind === 'habit');
   return (
-    <>
+    <Split
+      aside={
+        <>
+          {habits.length > 0 && (
+            <div className="desk-only">
+              <Section title="Bugünün alışkanlıkları">
+                <ul className="rows">
+                  {habits.map((item) => (
+                    <li className="row" key={item.id}>
+                      <Tick
+                        checked={!!item.completedDates?.includes(today())}
+                        label={`${item.title}: bugün yapıldı`}
+                        onChange={() => toggleHabit(item, today(), props.act)}
+                      />
+                      <button
+                        className="row-main"
+                        onClick={() => edit({ item })}
+                      >
+                        <span className="row-title">{item.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            </div>
+          )}
+          {done.length > 0 && (
+            <div className="panel">
+              <details className="done-block">
+                <summary>{done.length} tamamlanan</summary>
+                <ul className="rows">
+                  {done.slice(0, limit).map((item) => (
+                    <ItemRow
+                      key={item.id}
+                      item={item}
+                      props={props}
+                      showDate={false}
+                      end={
+                        <span className="row-meta">
+                          {relativeDay(completedDay(item))}
+                        </span>
+                      }
+                    />
+                  ))}
+                </ul>
+                {done.length > limit && (
+                  <LinkButton onClick={() => setLimit(limit + 100)}>
+                    {done.length - limit} kayıt daha
+                  </LinkButton>
+                )}
+              </details>
+            </div>
+          )}
+        </>
+      }
+    >
       {(all.length > 8 || search) && (
         <div className="filters">
           <SearchInput
@@ -100,32 +158,7 @@ function Agenda({ props }: { props: ViewProps }) {
           {search ? `“${query}” için açık iş yok.` : 'Açık işin kalmadı.'}
         </Empty>
       )}
-      {done.length > 0 && (
-        <details className="done-block">
-          <summary>{done.length} tamamlanan</summary>
-          <ul className="rows">
-            {done.slice(0, limit).map((item) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                props={props}
-                showDate={false}
-                end={
-                  <span className="row-meta">
-                    {relativeDay(completedDay(item))}
-                  </span>
-                }
-              />
-            ))}
-          </ul>
-          {done.length > limit && (
-            <LinkButton onClick={() => setLimit(limit + 100)}>
-              {done.length - limit} kayıt daha
-            </LinkButton>
-          )}
-        </details>
-      )}
-    </>
+    </Split>
   );
 }
 
@@ -159,7 +192,7 @@ function Calendar({ props }: { props: ViewProps }) {
   );
   return (
     <div className="columns calendar">
-      <div>
+      <div className="panel">
         <MonthNav month={month} onChange={change} />
         <fieldset className="calendar-grid" aria-label="Takvim">
           {days.slice(0, 7).map((d) => (
@@ -211,7 +244,7 @@ function Calendar({ props }: { props: ViewProps }) {
           </span>
         </p>
       </div>
-      <section className="day-panel" aria-live="polite">
+      <section className="panel day-panel" aria-live="polite">
         <div className="section-head">
           <h2>
             {relativeDay(selected) === longDate(selected)
@@ -290,7 +323,7 @@ function Habits({ props }: { props: ViewProps }) {
     );
   const days = Array.from({ length: 7 }, (_, n) => addDays(base, n - 6));
   return (
-    <ul className="habits">
+    <ul className="panel habits">
       {habits.map((item) => {
         const done = new Set(item.completedDates);
         const streak = habitStreak(item, base);

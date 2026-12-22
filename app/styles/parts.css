@@ -162,7 +162,7 @@
   margin-left: 8px;
   padding: 1px 7px;
   border-radius: 4px;
-  background: var(--land);
+  background: color-mix(in srgb, var(--route) 20%, var(--bg));
   font-size: 14px;
   font-weight: 620;
   white-space: nowrap;
@@ -372,9 +372,8 @@
 }
 @media (min-width: 640px) {
   .filters {
-    grid-template-columns: minmax(200px, 340px) auto;
+    grid-template-columns: minmax(180px, 1fr) auto;
     align-items: center;
-    justify-content: start;
   }
 }
 .figures {
@@ -643,4 +642,8 @@ textarea.input {
 }
 .inline-add .button {
   flex: none;
+}
+
+.section > .hint + .button {
+  margin-top: 12px;
 }

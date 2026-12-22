@@ -125,7 +125,9 @@ export function SpendingChart({
             </text>
           </>
         )}
-        {(before.at(-1) || 0) > 0 && <path className="line-before" d={path(before)} />}
+        {(before.at(-1) || 0) > 0 && (
+          <path className="line-before" d={path(before)} />
+        )}
         <path className="line-now" d={path(now)} />
         {hover && (
           <line

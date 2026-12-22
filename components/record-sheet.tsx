@@ -384,11 +384,7 @@ export function RecordFields({
   ].includes(kind) && (
     <Chips
       label={
-        kind === 'account'
-          ? 'Tür'
-          : kind === 'shopping'
-            ? 'Reyon'
-            : 'Kategori'
+        kind === 'account' ? 'Tür' : kind === 'shopping' ? 'Reyon' : 'Kategori'
       }
       options={categoryList}
       value={draft.category}

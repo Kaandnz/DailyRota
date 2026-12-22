@@ -8,8 +8,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#d3e8f1",
-  "theme_color": "#d3e8f1",
+  "background_color": "#0f4332",
+  "theme_color": "#0f4332",
   "categories": ["finance", "productivity", "lifestyle"],
   "launch_handler": {
     "client_mode": "navigate-existing"
@@ -99,31 +99,45 @@
   "screenshots": [
     {
       "src": "/screenshots/bugun.jpg",
-      "sizes": "370x812",
+      "sizes": "780x1688",
       "type": "image/jpeg",
       "form_factor": "narrow",
       "label": "Günün rotası ve harcama payı"
     },
     {
       "src": "/screenshots/asistan.jpg",
-      "sizes": "370x812",
+      "sizes": "780x1688",
       "type": "image/jpeg",
       "form_factor": "narrow",
       "label": "Konuşarak kayıt, onaydan sonra kaydedilir"
     },
     {
       "src": "/screenshots/finans.jpg",
-      "sizes": "370x812",
+      "sizes": "780x1688",
       "type": "image/jpeg",
       "form_factor": "narrow",
       "label": "Aylık gider, bütçe ve grafikler"
     },
     {
       "src": "/screenshots/takvim.jpg",
-      "sizes": "370x812",
+      "sizes": "780x1688",
       "type": "image/jpeg",
       "form_factor": "narrow",
       "label": "İşler ve ödemeler aynı takvimde"
+    },
+    {
+      "src": "/screenshots/genis-bugun.jpg",
+      "sizes": "1280x800",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Bilgisayarda bugün"
+    },
+    {
+      "src": "/screenshots/genis-finans.jpg",
+      "sizes": "1280x800",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Bilgisayarda finans özeti"
     }
   ]
 }

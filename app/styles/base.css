@@ -1,29 +1,35 @@
-/* Renkler deniz haritasından: beyaz kâğıt, mavi su, sarımsı kara, lacivert
-   mürekkep. Macenta haritalarda rotanın rengidir; burada da yalnızca rota
-   çizgisi, mikrofon ve seçili olan için kullanılır. */
+/* Zemin nötr; renk iki işte kullanılır. "hero" üst alanı, yan menüyü ve ana
+   düğmeleri, "route" günün çizgisini, mikrofonu ve seçili olanı boyar.
+   Çam varsayılandır; Profil'den Erik veya Grafit seçilebilir. */
 :root {
   color-scheme: light;
   --bg: #ffffff;
-  --sea: #d3e8f1;
-  --sea-line: #a9cddd;
-  --land: #f6edcf;
-  --land-deep: #ebdcae;
-  --fill: #edf3f6;
+  --ground: #f2f4f1;
+  --fill: #eceeea;
   --card: #ffffff;
-  --line: #d9e2e7;
-  --edge: #7b8f9c;
-  --ink: #10202e;
-  --ink-2: #435666;
-  --ink-3: #5d707e;
-  --route: #b5146d;
-  --on-route: #ffffff;
-  --button: #143a55;
+  --line: #e0e4de;
+  --edge: #7f877f;
+  --ink: #151a16;
+  --ink-2: #474f48;
+  --ink-3: #626a63;
+  --go: #0d7350;
+  --late: #b42318;
+  --danger: #b42318;
+  --expense: #e5701f;
+  --income: #0a7049;
+  --shade: rgb(12 18 14 / 48%);
+  --lift: 0 8px 28px rgb(18 32 24 / 16%);
+  --panel: 0 1px 2px rgb(18 32 24 / 6%), 0 4px 18px rgb(18 32 24 / 5%);
+  --hero: #0f4332;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #bcd8cb;
+  --button: #0f4332;
   --on-button: #ffffff;
-  --go: #0f6b46;
-  --late: #a94208;
-  --danger: #a3230f;
-  --shade: rgb(10 28 42 / 45%);
-  --lift: 0 6px 24px rgb(16 45 66 / 18%);
+  --route: #ec6712;
+  --route-ink: #b24605;
+  --on-route: #231002;
+  --tint: #e8f1ec;
+  --tint-line: #cfe0d6;
 
   --radius: 12px;
   --radius-s: 8px;
@@ -35,29 +41,83 @@
   --figures: 'Sofia Sans Condensed', 'Sofia Sans', system-ui, sans-serif;
   --out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+:root[data-renk='erik'] {
+  --hero: #4b1c40;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #e6c9de;
+  --button: #4b1c40;
+  --on-button: #ffffff;
+  --route: #d64a34;
+  --route-ink: #b73522;
+  --on-route: #ffffff;
+  --tint: #f5ecf2;
+  --tint-line: #e6d2e0;
+}
+:root[data-renk='grafit'] {
+  --hero: #20252b;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #c3cad2;
+  --button: #20252b;
+  --on-button: #ffffff;
+  --route: #2c6be0;
+  --route-ink: #1f57c2;
+  --on-route: #ffffff;
+  --tint: #ebeff5;
+  --tint-line: #d3dbe6;
+}
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #0b1722;
-  --sea: #10303f;
-  --sea-line: #245468;
-  --land: #1c2526;
-  --land-deep: #333a30;
-  --fill: #152838;
-  --card: #122231;
-  --line: #22384a;
-  --edge: #6c8495;
-  --ink: #e9f1f5;
-  --ink-2: #adbdc9;
-  --ink-3: #8a9dab;
-  --route: #ff85c0;
-  --on-route: #2b0719;
-  --button: #cfe4ee;
-  --on-button: #0d2433;
-  --go: #63d39e;
-  --late: #ffa56e;
-  --danger: #ff9c86;
-  --shade: rgb(2 8 13 / 62%);
-  --lift: 0 6px 28px rgb(0 0 0 / 50%);
+  --bg: #161a17;
+  --ground: #0d100e;
+  --fill: #242a26;
+  --card: #1b201d;
+  --line: #2a312c;
+  --edge: #78827a;
+  --ink: #eef2ee;
+  --ink-2: #b7c0b9;
+  --ink-3: #949e96;
+  --go: #5fce9d;
+  --late: #ff9c90;
+  --danger: #ff9c90;
+  --expense: #ea7a33;
+  --income: #37a877;
+  --shade: rgb(0 0 0 / 62%);
+  --lift: 0 8px 30px rgb(0 0 0 / 55%);
+  --panel: none;
+  --hero: #124534;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #bcd8cb;
+  --button: #c9e6d8;
+  --on-button: #0c2a1f;
+  --route: #ff9450;
+  --route-ink: #ffa56d;
+  --on-route: #231002;
+  --tint: #1d2c25;
+  --tint-line: #2e4338;
+}
+:root[data-theme='dark'][data-renk='erik'] {
+  --hero: #4f2044;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #e6c9de;
+  --button: #edd3e6;
+  --on-button: #33112b;
+  --route: #ff8d78;
+  --route-ink: #ffa190;
+  --on-route: #2b0a05;
+  --tint: #2c2029;
+  --tint-line: #44303f;
+}
+:root[data-theme='dark'][data-renk='grafit'] {
+  --hero: #262c33;
+  --hero-ink: #ffffff;
+  --hero-ink-2: #c3cad2;
+  --button: #dde3ea;
+  --on-button: #171b20;
+  --route: #78a9ff;
+  --route-ink: #93b9ff;
+  --on-route: #061a3d;
+  --tint: #1f2732;
+  --tint-line: #323d4b;
 }
 
 @font-face {

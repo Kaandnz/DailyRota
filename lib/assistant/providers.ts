@@ -169,14 +169,19 @@ export class GeminiProvider implements AssistantProvider {
     let rawContent = '';
     try {
       const ai = getAI(app, { backend: new GoogleAIBackend() });
-      const model = getGenerativeModel(ai, {
-        model: modelName,
-        systemInstruction: buildGeminiSystemPrompt(state, context),
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1,
+      const model = getGenerativeModel(
+        ai,
+        {
+          model: modelName,
+          systemInstruction: buildGeminiSystemPrompt(state, context),
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
         },
-      });
+        // Kota doluyken servis yanıtı çok geciktiriyor; yedek motora geç.
+        { timeout: 12000 },
+      );
       const res = await model.generateContent(text);
       rawContent = res.response.text();
     } catch (e: unknown) {
@@ -187,13 +192,17 @@ export class GeminiProvider implements AssistantProvider {
           `"${modelName}" Gemini modeli bulunamadı veya Firebase/Google Cloud üzerinde Generative Language API aktif değil. Google Cloud Console'dan kontrol edebilirsin.`,
         );
       }
+      if (errStr.includes('OVERLOADED') || errStr.includes('overloaded'))
+        throw new Error('Gemini şu an çok yoğun.');
+      if (/abort|timeout|timed out/i.test(errStr))
+        throw new Error('Gemini zamanında yanıt vermedi.');
       if (
         errStr.includes('429') ||
         errStr.includes('RESOURCE_EXHAUSTED') ||
         errStr.includes('resource-exhausted')
       ) {
         throw new Error(
-          'Gemini ücretsiz kotası doldu. Biraz sonra tekrar deneyebilir veya Ayarlar’dan Rota komut motoruna geçebilirsin.',
+          'Gemini ücretsiz kotası doldu. Biraz sonra yeniden dolar.',
         );
       }
       if (

@@ -29,6 +29,7 @@ import {
   LinkButton,
   Rows,
   Section,
+  Split,
   stockStatus,
   type ViewProps,
 } from './records';
@@ -103,117 +104,134 @@ function Shopping({ props }: { props: ViewProps }) {
   };
   return (
     <>
-      <form className="quick-add" onSubmit={add}>
-        <TextInput
-          aria-label="Listeye ürün ekle"
-          placeholder="2 litre süt, ekmek, yumurta"
-          value={text}
-          maxLength={1000}
-          enterKeyHint="done"
-          autoCapitalize="none"
-          onChange={(e) => setText(e.target.value)}
-        />
-        <button className="button" type="submit" aria-label="Listeye ekle">
-          <Plus size={20} />
-        </button>
-      </form>
-      {(missing.length > 0 || (!open.length && lastTrip.length > 0)) && (
-        <div className="suggest">
-          {missing.length > 0 && (
-            <button
-              className="button quiet"
-              onClick={() =>
-                act(missing, `${missing.length} eksik ürün listeye eklendi`)
-              }
-            >
-              Evde eksilenleri ekle ({missing.length})
-            </button>
-          )}
-          {!open.length && lastTrip.length > 0 && (
-            <button
-              className="button quiet"
-              onClick={() =>
-                act(
-                  addProducts(
-                    state,
-                    lastTrip.map((i) => ({
-                      title: i.title,
-                      quantity: i.quantity ?? 1,
-                      unit: i.unit || 'adet',
-                    })),
-                  ),
-                  `Geçen alışveriş listeye eklendi`,
-                )
-              }
-            >
-              Geçen alışverişi tekrarla ({lastTrip.length})
-            </button>
-          )}
-        </div>
-      )}
-      {!open.length && !cart.length && (
-        <Empty>
-          Liste boş. Yukarıya yaz ya da “süt ve ekmek lazım” diye söyle.
-        </Empty>
-      )}
-      {open.length < 8 ? (
-        <Rows items={byAisle(open).flatMap(([, i]) => i)} props={props} />
-      ) : (
-        <div className="aisles">
-          {byAisle(open).map(([name, items]) => (
-            <section className="day-group" key={name}>
-              <h3>{name}</h3>
-              <Rows items={items} props={props} />
-            </section>
-          ))}
-        </div>
-      )}
-      {total > 0 && (
-        <p className="total">
-          Kalanlar tahminen <b>{money(total)}</b>
-          {open.some((i) => !i.price) && ', fiyatı olmayanlar hariç'}
-        </p>
-      )}
-      {cart.length > 0 && (
-        <section className="cart">
-          <div className="section-head">
-            <h2>Sepette {cart.length} ürün</h2>
-            {cartTotal > 0 && (
-              <span className="amount">{money(cartTotal)}</span>
+      <Split
+        aside={
+          <>
+            {cart.length > 0 && (
+              <section className="cart">
+                <div className="section-head">
+                  <h2>Sepette {cart.length} ürün</h2>
+                  {cartTotal > 0 && (
+                    <span className="amount">{money(cartTotal)}</span>
+                  )}
+                </div>
+                <Rows items={cart} props={props} />
+                <button
+                  className="button wide"
+                  onClick={() => setFinishing(true)}
+                >
+                  Alışverişi bitir
+                </button>
+              </section>
+            )}
+            {bought.length > 0 && (
+              <div className="panel">
+                <details className="done-block">
+                  <summary>Daha önce alınan {bought.length} ürün</summary>
+                  <Rows items={bought.slice(0, 60)} props={props} />
+                  <LinkButton
+                    onClick={() => {
+                      void askConfirm({
+                        title: 'Alınan ürünler silinsin mi?',
+                        body: 'Yalnızca alışveriş geçmişi silinir. Giderlerin ve stokların kalır.',
+                        action: 'Sil',
+                        danger: true,
+                      }).then((yes) => {
+                        if (yes)
+                          act(
+                            bought
+                              .slice(0, 100)
+                              .map(
+                                (i): Operation => ({
+                                  type: 'delete',
+                                  id: i.id,
+                                }),
+                              ),
+                            'Alınan ürünler silindi',
+                          );
+                      });
+                    }}
+                  >
+                    Geçmişi temizle
+                  </LinkButton>
+                </details>
+              </div>
+            )}
+          </>
+        }
+      >
+        <form className="quick-add" onSubmit={add}>
+          <TextInput
+            aria-label="Listeye ürün ekle"
+            placeholder="2 litre süt, ekmek, yumurta"
+            value={text}
+            maxLength={1000}
+            enterKeyHint="done"
+            autoCapitalize="none"
+            onChange={(e) => setText(e.target.value)}
+          />
+          <button className="button" type="submit" aria-label="Listeye ekle">
+            <Plus size={20} />
+          </button>
+        </form>
+        {(missing.length > 0 || (!open.length && lastTrip.length > 0)) && (
+          <div className="suggest">
+            {missing.length > 0 && (
+              <button
+                className="button quiet"
+                onClick={() =>
+                  act(missing, `${missing.length} eksik ürün listeye eklendi`)
+                }
+              >
+                Evde eksilenleri ekle ({missing.length})
+              </button>
+            )}
+            {!open.length && lastTrip.length > 0 && (
+              <button
+                className="button quiet"
+                onClick={() =>
+                  act(
+                    addProducts(
+                      state,
+                      lastTrip.map((i) => ({
+                        title: i.title,
+                        quantity: i.quantity ?? 1,
+                        unit: i.unit || 'adet',
+                      })),
+                    ),
+                    `Geçen alışveriş listeye eklendi`,
+                  )
+                }
+              >
+                Geçen alışverişi tekrarla ({lastTrip.length})
+              </button>
             )}
           </div>
-          <Rows items={cart} props={props} />
-          <button className="button wide" onClick={() => setFinishing(true)}>
-            Alışverişi bitir
-          </button>
-        </section>
-      )}
-      {bought.length > 0 && (
-        <details className="done-block">
-          <summary>Daha önce alınan {bought.length} ürün</summary>
-          <Rows items={bought.slice(0, 60)} props={props} />
-          <LinkButton
-            onClick={() => {
-              void askConfirm({
-                title: 'Alınan ürünler silinsin mi?',
-                body: 'Yalnızca alışveriş geçmişi silinir. Giderlerin ve stokların kalır.',
-                action: 'Sil',
-                danger: true,
-              }).then((yes) => {
-                if (yes)
-                  act(
-                    bought
-                      .slice(0, 100)
-                      .map((i): Operation => ({ type: 'delete', id: i.id })),
-                    'Alınan ürünler silindi',
-                  );
-              });
-            }}
-          >
-            Geçmişi temizle
-          </LinkButton>
-        </details>
-      )}
+        )}
+        {!open.length && !cart.length && (
+          <Empty>
+            Liste boş. Yukarıya yaz ya da “süt ve ekmek lazım” diye söyle.
+          </Empty>
+        )}
+        {open.length < 8 ? (
+          <Rows items={byAisle(open).flatMap(([, i]) => i)} props={props} />
+        ) : (
+          <div className="aisles">
+            {byAisle(open).map(([name, items]) => (
+              <section className="day-group" key={name}>
+                <h3>{name}</h3>
+                <Rows items={items} props={props} />
+              </section>
+            ))}
+          </div>
+        )}
+        {total > 0 && (
+          <p className="total">
+            Kalanlar tahminen <b>{money(total)}</b>
+            {open.some((i) => !i.price) && ', fiyatı olmayanlar hariç'}
+          </p>
+        )}
+      </Split>
       <FinishSheet
         key={cart.map((i) => i.id).join()}
         open={finishing && cart.length > 0}
@@ -434,7 +452,7 @@ function Chores({ props }: { props: ViewProps }) {
   );
   return (
     <div className="columns">
-      <div>
+      <div className="panel">
         {open.length ? (
           <Groups items={open} props={props} />
         ) : (
@@ -477,7 +495,7 @@ function Inventory({ props }: { props: ViewProps }) {
     );
   const value = items.reduce((s, i) => s + (i.amount || 0), 0);
   return (
-    <>
+    <Split>
       <ul className="rows">
         {items.map((item) => {
           const over = !!item.endDate && item.endDate < base;
@@ -520,7 +538,7 @@ function Inventory({ props }: { props: ViewProps }) {
           Kayıtlı eşyaların toplamı <b>{money(value)}</b>
         </p>
       )}
-    </>
+    </Split>
   );
 }
 
@@ -557,7 +575,7 @@ function Vehicle({ item, props }: { item: Item; props: ViewProps }) {
   const month = costs.filter((i) => i.date?.startsWith(base.slice(0, 7)));
   const year = costs.filter((i) => (i.date || '') >= addMonths(base, -12));
   return (
-    <section className="vehicle">
+    <section className="panel vehicle">
       <div className="section-head">
         <h2>{item.title}</h2>
         <LinkButton onClick={() => edit({ item })}>Düzenle</LinkButton>

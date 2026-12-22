@@ -33,6 +33,7 @@ import {
   MonthNav,
   Rows,
   Section,
+  Split,
   groupByDue,
   type ViewProps,
 } from './records';
@@ -87,43 +88,43 @@ function Overview({
   const budget = state.settings.monthlyBudget;
   const allowance = current ? dailyAllowance(state, base) : undefined;
   const notes = current ? spendingNotes(state, base) : [];
-  const categories = Object.entries(f.byCategory).sort((a, b) => b[1] - a[1]);
-  const top = categories[0]?.[1] || 1;
   const before = addMonths(month, -1);
   const totals = monthTotals(state, month);
   const empty = totals.every((t) => !t.expense && !t.income);
   const net = f.income - f.expense;
   return (
     <>
-      <MonthNav month={month} onChange={setMonth} />
-      <dl className="figures">
-        <div className="lead">
-          <dt>Gider</dt>
-          <dd>{money(f.expense)}</dd>
-        </div>
-        <div>
-          <dt>Gelir</dt>
-          <dd>{money(f.income)}</dd>
-        </div>
-        <div>
-          <dt>Fark</dt>
-          <dd className={cx(net < 0 && 'late')}>{money(net)}</dd>
-        </div>
-        {current && (
-          <div>
-            <dt>Bu hafta</dt>
-            <dd>{money(f.weekly)}</dd>
+      <div className="panel month-panel">
+        <MonthNav month={month} onChange={setMonth} />
+        <dl className="figures">
+          <div className="lead">
+            <dt>Gider</dt>
+            <dd>{money(f.expense)}</dd>
           </div>
-        )}
-      </dl>
+          <div>
+            <dt>Gelir</dt>
+            <dd>{money(f.income)}</dd>
+          </div>
+          <div>
+            <dt>Fark</dt>
+            <dd className={cx(net < 0 && 'late')}>{money(net)}</dd>
+          </div>
+          {current && (
+            <div>
+              <dt>Bu hafta</dt>
+              <dd>{money(f.weekly)}</dd>
+            </div>
+          )}
+        </dl>
+      </div>
       {empty ? (
         <Empty action="Gider ekle" onAction={() => edit({ kind: 'expense' })}>
           Gelir ve giderlerini ekledikçe ayın burada şekillenir. “Markete 350
           lira verdim” diye söylemen de yeterli.
         </Empty>
       ) : (
-        <div className="columns">
-          <div>
+        <div className="columns overview">
+          <div className="panel">
             <SpendingChart
               now={cumulativeSpending(state, base)}
               before={cumulativeSpending(state, lastDay(before))}
@@ -153,26 +154,7 @@ function Overview({
             )}
           </div>
           <div>
-            <Section title="Nereye gitti?">
-              {categories.length ? (
-                <ul className="category-list">
-                  {categories.map(([name, amount]) => (
-                    <li key={name}>
-                      <span>{name}</span>
-                      <span className="category-bar" aria-hidden="true">
-                        <i style={{ width: `${(amount / top) * 100}%` }} />
-                      </span>
-                      <span className="amount">{money(amount)}</span>
-                      <span className="percent">
-                        %{Math.round((amount / f.expense) * 100)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="hint">Bu ay gider yok.</p>
-              )}
-            </Section>
+            <CategoryShare byCategory={f.byCategory} />
             <Section title="Son altı ay">
               <MonthBars totals={totals} month={month} onPick={setMonth} />
             </Section>
@@ -180,6 +162,35 @@ function Overview({
         </div>
       )}
     </>
+  );
+}
+
+/** Giderin kategorilere dağılımı; masaüstünde hareketlerin yanında da durur. */
+function CategoryShare({ byCategory }: { byCategory: Record<string, number> }) {
+  const categories = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+  const top = categories[0]?.[1] || 1;
+  const total = categories.reduce((s, [, amount]) => s + amount, 0);
+  return (
+    <Section title="Nereye gitti?">
+      {categories.length ? (
+        <ul className="category-list">
+          {categories.map(([name, amount]) => (
+            <li key={name}>
+              <span>{name}</span>
+              <span className="category-bar" aria-hidden="true">
+                <i style={{ width: `${(amount / top) * 100}%` }} />
+              </span>
+              <span className="amount">{money(amount)}</span>
+              <span className="percent">
+                %{Math.round((amount / total) * 100)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="hint">Bu ay gider yok.</p>
+      )}
+    </Section>
   );
 }
 
@@ -224,8 +235,34 @@ function Transactions({
   const days = new Map<string, Item[]>();
   for (const item of list.slice(0, limit))
     days.set(item.date || '', [...(days.get(item.date || '') || []), item]);
+  const f = finance(
+    state,
+    month.slice(0, 7) === today().slice(0, 7) ? today() : lastDay(month),
+  );
   return (
-    <>
+    <Split
+      aside={
+        <div className="desk-only">
+          <dl className="panel figures">
+            <div className="lead">
+              <dt>Gider</dt>
+              <dd>{money(f.expense)}</dd>
+            </div>
+            <div>
+              <dt>Gelir</dt>
+              <dd>{money(f.income)}</dd>
+            </div>
+            <div>
+              <dt>Fark</dt>
+              <dd className={cx(f.income < f.expense && 'late')}>
+                {money(f.income - f.expense)}
+              </dd>
+            </div>
+          </dl>
+          <CategoryShare byCategory={f.byCategory} />
+        </div>
+      }
+    >
       {!search && <MonthNav month={month} onChange={setMonth} />}
       <div className="filters">
         <SearchInput
@@ -276,7 +313,7 @@ function Transactions({
           {list.length - limit} hareket daha
         </button>
       )}
-    </>
+    </Split>
   );
 }
 export function SearchInput({
@@ -322,7 +359,18 @@ function Payments({ props }: { props: ViewProps }) {
       </Empty>
     );
   return (
-    <>
+    <Split
+      aside={
+        done.length > 0 && (
+          <div className="panel">
+            <details className="done-block">
+              <summary>{done.length} tamamlanan ödeme</summary>
+              <Rows items={done} props={props} />
+            </details>
+          </div>
+        )
+      }
+    >
       <dl className="figures">
         <div className="lead">
           <dt>Ay sonuna kadar ödenecek</dt>
@@ -334,16 +382,10 @@ function Payments({ props }: { props: ViewProps }) {
         </div>
       </dl>
       <Groups items={open} props={props} />
-      {done.length > 0 && (
-        <details className="done-block">
-          <summary>{done.length} tamamlanan ödeme</summary>
-          <Rows items={done} props={props} />
-        </details>
-      )}
       <LinkButton onClick={() => edit({ kind: 'subscription' })}>
         Abonelik ekle
       </LinkButton>
-    </>
+    </Split>
   );
 }
 export function Groups({ items, props }: { items: Item[]; props: ViewProps }) {
@@ -375,7 +417,7 @@ function Accounts({ props }: { props: ViewProps }) {
       </Empty>
     );
   return (
-    <>
+    <Split>
       <dl className="figures">
         <div className="lead">
           <dt>Toplam</dt>
@@ -408,7 +450,7 @@ function Accounts({ props }: { props: ViewProps }) {
         Hesap seçmeden eklediğin hareketler bakiyelere girmez. Transferler gelir
         veya gider sayılmaz.
       </p>
-    </>
+    </Split>
   );
 }
 
@@ -525,7 +567,7 @@ function Debts({ props }: { props: ViewProps }) {
     );
   return (
     <>
-      <dl className="figures">
+      <dl className="panel figures">
         <div>
           <dt>Alacağın</dt>
           <dd>{money(sum(owed))}</dd>

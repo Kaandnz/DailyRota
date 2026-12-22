@@ -3,8 +3,8 @@
 import { writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 
-const land = '#123c56';
-const depth = '#205a78';
+const land = '#0f4332';
+const depth = '#1b5d48';
 const route = 'M118 392 206 236l96 68 92-176';
 /** @param {{radius?: number, scale?: number}} options */
 const icon = ({ radius = 0, scale = 1 } = {}) => {
@@ -26,7 +26,7 @@ const icon = ({ radius = 0, scale = 1 } = {}) => {
         <circle cx="206" cy="236" r="31"/>
         <circle cx="302" cy="304" r="31"/>
       </g>
-      <circle cx="394" cy="128" r="50" fill="#ff5fb0" stroke="#fff" stroke-width="20"/>
+      <circle cx="394" cy="128" r="50" fill="#ff8a3c" stroke="#fff" stroke-width="20"/>
     </g>
   </g>
 </svg>`;
@@ -36,19 +36,19 @@ const badge = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 74 392 384">
   <g fill="#fff"><circle cx="118" cy="392" r="44"/><circle cx="206" cy="236" r="44"/><circle cx="302" cy="304" r="44"/><circle cx="394" cy="128" r="54"/></g>
 </svg>`;
 const og = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
-  <rect width="1200" height="630" fill="#d3e8f1"/>
-  <g fill="none" stroke="#a9cddd" stroke-width="3">
+  <rect width="1200" height="630" fill="#0f4332"/>
+  <g fill="none" stroke="#1b5d48" stroke-width="3">
     <path d="M640-20c60 160 260 150 330 300s130 190 260 170"/>
     <path d="M760-20c50 120 200 110 260 230s100 150 200 130"/>
     <path d="M880-20c36 76 140 84 184 172s74 104 156 86"/>
     <path d="M500-20c70 220 330 210 430 400s150 220 300 240"/>
   </g>
   <g transform="translate(700 90) scale(.92)">
-    <path d="${route}" fill="none" stroke="#b5146d" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
-    <g fill="#fff" stroke="#b5146d" stroke-width="13"><circle cx="118" cy="392" r="27"/><circle cx="206" cy="236" r="27"/><circle cx="302" cy="304" r="27"/></g>
-    <circle cx="394" cy="128" r="40" fill="#b5146d"/>
+    <path d="${route}" fill="none" stroke="#ff8a3c" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <g fill="#0f4332" stroke="#ff8a3c" stroke-width="13"><circle cx="118" cy="392" r="27"/><circle cx="206" cy="236" r="27"/><circle cx="302" cy="304" r="27"/></g>
+    <circle cx="394" cy="128" r="40" fill="#ff8a3c"/>
   </g>
-  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" fill="#10202e">
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" fill="#ffffff">
     <text x="84" y="300" font-size="150" font-weight="700">Rota</text>
     <text x="90" y="376" font-size="42">Paran, planların ve evin tek yerde</text>
   </g>

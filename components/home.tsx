@@ -68,9 +68,8 @@ export function Home({
     : '';
   return (
     <>
-      <header className="sea">
-        <Contours />
-        <div className="sea-top">
+      <header className="hero">
+        <div className="hero-top">
           <div>
             <h1>{longDate(base)}</h1>
             <p>
@@ -78,7 +77,7 @@ export function Home({
               {state.settings.name ? `, merhaba ${state.settings.name}` : ''}
             </p>
           </div>
-          <div className="sea-tools">
+          <div className="hero-tools">
             <button
               className="icon-button"
               aria-label="Kayıtlarda ara"
@@ -89,52 +88,56 @@ export function Home({
             {avatar}
           </div>
         </div>
-        {sentence && <p className="sea-sentence">{sentence}</p>}
-        <button
-          className="sea-money"
-          onClick={() =>
-            props.navigate('finance', allowance ? 'overview' : 'budgets')
-          }
-        >
-          {allowance ? (
-            <>
-              <strong className={cx(allowance.left < 0 && 'late')}>
-                {money(roundLira(allowance.left))}
-              </strong>
-              <span>
-                {allowance.left < 0
-                  ? 'bugünkü payın aşıldı'
-                  : 'bugün harcayabilirsin'}
-                <small>
-                  Günlük pay {money(roundLira(allowance.perDay))}
-                  {allowance.reserved
-                    ? `, ${money(allowance.reserved)} ödemelere ayrıldı`
-                    : ''}
-                </small>
-              </span>
-            </>
-          ) : (
-            <>
-              <strong>{money(month.expense)}</strong>
-              <span>
-                bu ay harcandı
-                <small>Günlük payını görmek için bütçe belirle</small>
-              </span>
-            </>
-          )}
-        </button>
+        <div className="hero-body">
+          {sentence ? <p className="hero-sentence">{sentence}</p> : <span />}
+          <button
+            className="hero-money"
+            onClick={() =>
+              props.navigate('finance', allowance ? 'overview' : 'budgets')
+            }
+          >
+            {allowance ? (
+              <>
+                <strong className={cx(allowance.left < 0 && 'late')}>
+                  {money(roundLira(allowance.left))}
+                </strong>
+                <span>
+                  {allowance.left < 0
+                    ? 'bugünkü payın aşıldı'
+                    : 'bugün harcayabilirsin'}
+                  <small>
+                    Günlük pay {money(roundLira(allowance.perDay))}
+                    {allowance.reserved
+                      ? `, ${money(allowance.reserved)} ödemelere ayrıldı`
+                      : ''}
+                  </small>
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>{money(month.expense)}</strong>
+                <span>
+                  bu ay harcandı
+                  <small>Günlük payını görmek için bütçe belirle</small>
+                </span>
+              </>
+            )}
+          </button>
+        </div>
         <Week state={state} base={base} day={day} onPick={setPicked} />
       </header>
       <div className="home">
         <div className="home-route">
           {start}
           <Route key={day} day={day} now={now} props={props} />
+          <Habits props={props} base={base} />
         </div>
-        <div className="home-side">
+        <div className="home-money">
           <MonthMoney props={props} base={base} />
           <Payments props={props} base={base} />
+        </div>
+        <div className="home-rest">
           <ShoppingPeek props={props} />
-          <Habits props={props} base={base} />
           <Goals props={props} />
         </div>
       </div>
@@ -142,23 +145,6 @@ export function Home({
   );
 }
 const roundLira = (kurus: number) => Math.trunc(kurus / 100) * 100;
-
-/** Deniz haritasındaki derinlik eğrileri. */
-function Contours() {
-  return (
-    <svg
-      className="contours"
-      viewBox="0 0 800 300"
-      preserveAspectRatio="xMaxYMin slice"
-      aria-hidden="true"
-    >
-      <path d="M430-20c40 70 150 60 190 130s120 90 220 60" />
-      <path d="M510-20c30 50 120 50 150 105s95 70 180 45" />
-      <path d="M590-20c20 32 85 36 108 76s70 48 142 30" />
-      <path d="M340-20c50 100 190 90 240 180s140 130 260 100" />
-    </svg>
-  );
-}
 
 function Week({
   state,
@@ -187,6 +173,12 @@ function Week({
             <span>{weekdayName(d, 'short')}</span>
             <b>{Number(d.slice(-2))}</b>
             <i data-count={Math.min(3, entries.length)} />
+            <span className="week-titles">
+              {entries.slice(0, 2).map((e, n) => (
+                <span key={n}>{e.item.title}</span>
+              ))}
+              {entries.length > 2 && <span>+{entries.length - 2}</span>}
+            </span>
           </button>
         );
       })}
@@ -453,7 +445,7 @@ export function BudgetBar({
         <div>
           <dt>
             <i className="key reserved" />
-            Bekleyen ödeme
+            Bekleyen
           </dt>
           <dd>{money(reserved)}</dd>
         </div>

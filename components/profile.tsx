@@ -12,7 +12,13 @@ import { Chips, Field, TextInput, Toggle } from '@/components/ui/fields';
 import { askConfirm } from '@/components/ui/confirm';
 import { notify } from '@/components/ui/toast';
 import type { Rota } from '@/hooks/use-rota';
-import { useInstall, useTheme, type Theme } from '@/hooks/use-device';
+import {
+  useInstall,
+  useTheme,
+  useTone,
+  type Theme,
+  type Tone,
+} from '@/hooks/use-device';
 import { canNotify, setDailyDigest } from '@/hooks/use-reminders';
 import type { Settings } from '@/lib/core/types';
 import { download, downloadCalendar } from '@/lib/core/calendar';
@@ -42,6 +48,7 @@ function General({ rota }: { rota: Rota }) {
   const { state, act } = rota;
   const { settings } = state;
   const [theme, setTheme] = useTheme();
+  const [tone, setTone] = useTone();
   const [name, setName] = useState(settings.name);
   const change = (changes: Partial<Settings>, summary: string) =>
     act([{ type: 'settings', changes }], summary, true);
@@ -112,6 +119,16 @@ function General({ rota }: { rota: Rota }) {
               { value: 'system', label: 'Cihaza uy' },
               { value: 'light', label: 'Açık' },
               { value: 'dark', label: 'Koyu' },
+            ]}
+          />
+          <Chips
+            label="Renk"
+            value={tone}
+            onChange={(value) => setTone(value as Tone)}
+            options={[
+              { value: 'cam', label: 'Çam' },
+              { value: 'erik', label: 'Erik' },
+              { value: 'grafit', label: 'Grafit' },
             ]}
           />
           <Toggle

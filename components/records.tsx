@@ -254,6 +254,21 @@ export function Section({
     </section>
   );
 }
+/** Masaüstünde liste solda, özeti sağda; telefonda alt alta. */
+export function Split({
+  children,
+  aside,
+}: {
+  children: ReactNode;
+  aside?: ReactNode;
+}) {
+  return (
+    <div className="split-view">
+      <div className="panel">{children}</div>
+      <aside>{aside}</aside>
+    </div>
+  );
+}
 export function LinkButton({
   children,
   onClick,

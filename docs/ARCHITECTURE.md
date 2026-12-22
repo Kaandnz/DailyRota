@@ -12,7 +12,7 @@
 | `lib/assistant/` | Türkçe komut motoru ve model bağdaştırıcıları |
 | `functions/` | İsteğe bağlı bulut kasası (Cloud Function) |
 
-Arayüz Base UI’ın biçimsiz bileşenleri ve düz CSS ile yazıldı; hazır tema veya CSS çerçevesi yoktur. Renkler `app/styles/base.css` içinde açık ve koyu tema için tanımlıdır. Macenta yalnızca rota çizgisi, mikrofon ve seçili olan içindir.
+Arayüz Base UI’ın biçimsiz bileşenleri ve düz CSS ile yazıldı; hazır tema veya CSS çerçevesi yoktur. Renkler `app/styles/base.css` içinde açık ve koyu tema için tanımlıdır. Zemin nötrdür; `--hero` üst alanı, yan menüyü ve ana düğmeleri, `--route` rota çizgisini, mikrofonu ve seçili olanı boyar. Çam (yeşil ve turuncu) varsayılandır; Erik ve Grafit Profil’den seçilir, tercih cihazda durur. 900 pikselden geniş ekranda yan menü, üst komut çubuğu ve paneller kullanılır; `Split` bileşeni listeyi sola, özeti sağa koyar.
 
 Sayfalar adres çubuğundaki `#/finance/payments` biçiminde tutulur (`hooks/use-route.ts`). `hooks/use-back.ts` açık panel varken Android geri tuşunun önce paneli kapatmasını sağlar.
 
@@ -50,12 +50,14 @@ Form da asistan da aynı `Operation[]` listesini üretir.
 
 - `core/phrase.ts` metinden parça çıkarır, yazıyla söylenen tutarları rakama çevirir, fiili yalın hâle getirir.
 - `core/when.ts` gün, saat, tekrar ve hatırlatma süresini okur (“haftaya salı 14:30”, “3’ü çeyrek geçe”, “her ayın 5’inde”). Geçmiş anlatımda günleri geriye doğru yorumlar.
-- `answers.ts` soruları yalnızca okuyarak yanıtlar.
+- `answers.ts` soruları yalnızca okuyarak yanıtlar. Model seçili olsa da kayıtlardan yanıtlanabilen soru önce buraya sorulur.
 - `match.ts` ek almış kayıt adlarını bulur; kararsızsa sorar, tahmin etmez.
 - `purchase.ts` ürün ürün anlatılan alışverişi, `setup.ts` hesap, borç, maaş ve faturaların bir arada anlatıldığı ilk kurulumu çözer.
 - Fiil sonda olduğundan, fiilsiz parçalar sonrakine eklenerek cümle isteklere bölünür. Parçalardan biri bile anlaşılmazsa bölme uygulanmaz.
 
-`providers.ts` Gemini, Ollama, kendi sıran ve bulut kasası bağdaştırıcılarını içerir. Buluttaki modellere not içerikleri ve e-posta gönderilmez; hiçbir model veritabanına erişemez. Seçili model yanıt vermezse komut yerleşik motorla yorumlanır ve bu kullanıcıya söylenir.
+Ses tanıma virgül koymadığı için “kuaför var peynir lazım” gibi dizilerde fiil sonları da ayraç sayılır.
+
+`proposal.ts` model yanıtını doğrulamadan önce düzeltir (örneğin `dueDate` → `date`, uydurma kategori), bilinmeyen işlemleri reddeder. `providers.ts` Gemini, Ollama, kendi sıran ve bulut kasası bağdaştırıcılarını içerir. Buluttaki modellere not içerikleri ve e-posta gönderilmez; hiçbir model veritabanına erişemez. Seçili model yanıt vermezse komut yerleşik motorla yorumlanır ve bu kullanıcıya söylenir.
 
 `lib/voice/speech.ts` tarayıcı ses tanımasını ve whisper.cpp bağlantısını yönetir. Ara metinler çalıştırılmaz, yalnızca son metin gönderilir.
 

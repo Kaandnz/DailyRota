@@ -214,10 +214,6 @@ function Shell() {
             </button>
           ))}
         </nav>
-        <button className="button" onClick={() => edit(addEditor)}>
-          <Plus size={18} />
-          {addLabel === 'Ekle' ? 'Yeni kayıt' : `${addLabel} ekle`}
-        </button>
         <button className="side-search" onClick={() => setSearching(true)}>
           <Search size={18} />
           Ara <kbd>Ctrl K</kbd>
@@ -227,12 +223,17 @@ function Shell() {
         </p>
       </aside>
       <main id="icerik" tabIndex={-1}>
-        <div className="desk-command">
+        <div className="topbar">
           <CommandBar
             rota={rota}
             voice={voice}
             onSend={() => setAssistant(true)}
           />
+          <button className="button" onClick={() => edit(addEditor)}>
+            <Plus size={20} />
+            {addLabel === 'Ekle' ? 'Yeni kayıt' : `${addLabel} ekle`}
+          </button>
+          {avatar}
         </div>
         {!ready ? (
           <div className="opening">
@@ -250,10 +251,10 @@ function Shell() {
           />
         ) : (
           <>
-            <header className="sea compact">
-              <div className="sea-top">
+            <header className="hero compact">
+              <div className="hero-top">
                 <h1>{nav.find((n) => n.id === page)?.label || 'Profil'}</h1>
-                <div className="sea-tools">
+                <div className="hero-tools">
                   <button
                     className="icon-button"
                     aria-label="Kayıtlarda ara"
