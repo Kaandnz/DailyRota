@@ -236,7 +236,11 @@ export function CommandBar({
           rota.pending ? '“Tamam” de ya da düzelt' : 'Yaz ya da mikrofona dokun'
         }
         enterKeyHint="send"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          // Yazmaya başlayan konuşmaktan vazgeçmiştir; mikrofon açık kalmasın.
+          if (voice.listening) voice.cancel();
+          setText(e.target.value);
+        }}
       />
       {text.trim() ? (
         <button type="submit" aria-label="Gönder" disabled={rota.busy}>

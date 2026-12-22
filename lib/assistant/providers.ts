@@ -1,6 +1,14 @@
-import type { State, Plan, Context, CustomApiEntry } from '../core/types';
-import { applyOperations } from '../core/engine';
-import { today } from '../core/date';
+import {
+  categories,
+  type State,
+  type Plan,
+  type Context,
+  type CustomApiEntry,
+} from '../core/types';
+import { finance } from '../core/selectors';
+import { longDate, weekdayName } from '../core/insights';
+import { acceptProposal } from './proposal';
+import { addDays, today } from '../core/date';
 import { app, auth, initAppCheck } from '../storage/firebase';
 import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
 import {
@@ -23,6 +31,17 @@ export function isGeminiEndpoint(endpoint: string, model: string): boolean {
     return m.startsWith('gemini');
   }
   return false;
+}
+
+function readJson(
+  text = '',
+  invalid = 'Model geçerli bir işlem önerisi döndürmedi.',
+): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(invalid);
+  }
 }
 
 export interface AssistantProvider {
@@ -76,7 +95,14 @@ export function buildGeminiSystemPrompt(
         unit: i.unit,
       }));
 
-  return `Sen Türkçe Rota kişisel yaşam asistanısın. Bugün ${base}, saat dilimi Europe/Istanbul.
+  // Modeller gün adını hesaplarken yanılıyor; takvimi hazır ver.
+  const calendar = Array.from({ length: 14 }, (_, n) => addDays(base, n))
+    .map((day) => `${day} ${weekdayName(day)}`)
+    .join(', ');
+  const month = finance(state, base);
+
+  return `Sen Türkçe Rota kişisel yaşam asistanısın. Bugün ${base} (${longDate(base)} ${weekdayName(base)}), saat dilimi Europe/Istanbul.
+Önümüzdeki günler: ${calendar}.
 Kullanıcının doğal Türkçe komutlarını analiz ederek Rota veritabanı işlemlerine dönüştürürsün.
 Yalnızca geçerli JSON döndür:
 {
@@ -110,6 +136,11 @@ HESAPLAR, BORÇLAR, FATURALAR VE BİLEŞİK FİNANSAL BİLDİRİMLER:
   * draftDetails içine { "kind": "financial_setup", "status": "ready" } ekleyebilirsin.
 
 DİĞER MODÜLLER VE İŞLEMLER:
+- item alanlarının adları yalnızca şunlardır: kind, title, date, time, amount, category, notes, quantity, unit, price, repeat (none/daily/weekly/monthly/yearly), reminder (dakika), priority (low/normal/high), status, balance, target, current, installmentCount, endDate, accountId, toAccountId, vehicleId, mileage, purchaseLines, done. Tarih alanı dueDate değil date'tir.
+- Gider kategorileri: ${categories.join(', ')}. Yeni kategori uydurma.
+- Taksitli ödeme: kind bill, repeat monthly, amount bir taksit, installmentCount toplam taksit sayısı.
+- Haftada N gün yapılacak alışkanlık: kind habit, target N, unit "gün".
+- Evde azalan ürün: kind stock, status "low"; biten ürün: status "out" ve alışveriş listesine shopping.
 - İzinli operasyonlar: create, update, delete, complete, pay, contribute.
 - kind: expense, income, transfer, account, budget, task, event, shopping, stock, bill, subscription, debt, goal, habit, inventory, vehicle, note.
 - Silme ve kritik işlemleri kullanıcı açıkça istemedikçe önerme.
@@ -124,6 +155,7 @@ DİĞER MODÜLLER VE İŞLEMLER:
   Bekleyen ödemeler ve borçlar: ${JSON.stringify(open(['bill', 'subscription', 'debt']))}
   Hedefler ve alışkanlıklar: ${JSON.stringify(open(['goal', 'habit']))}
   Aylık Bütçe: ${state.settings.monthlyBudget}
+  Bu ay (kuruş): gider ${month.expense}, gelir ${month.income}, kategoriler ${JSON.stringify(month.byCategory)}
   Bağlam: ${JSON.stringify(context)}`;
 }
 
@@ -189,41 +221,7 @@ export class GeminiProvider implements AssistantProvider {
       );
     }
 
-    let plan: Plan;
-    try {
-      plan = JSON.parse(rawContent);
-    } catch {
-      throw new Error('Model geçerli bir işlem önerisi döndürmedi.');
-    }
-    if (
-      typeof plan.reply !== 'string' ||
-      !Array.isArray(plan.operations) ||
-      plan.operations.length > 100
-    )
-      throw new Error('Model yanıtının biçimi geçersiz.');
-
-    if (plan.operations.length)
-      applyOperations(
-        state,
-        plan.operations,
-        'assistant',
-        'Model önerisi doğrulaması',
-      );
-
-    const proposedContext =
-      plan.context && typeof plan.context === 'object' ? plan.context : context;
-    const safeContext: Context = {};
-    for (const key of ['lastId', 'lastProduct', 'topic'] as const)
-      if (typeof proposedContext[key] === 'string')
-        safeContext[key] = proposedContext[key]!.slice(0, 200);
-
-    return {
-      reply: plan.reply.slice(0, 10000),
-      operations: plan.operations,
-      context: safeContext,
-      recognized: plan.recognized !== false,
-      draftDetails: plan.draftDetails || undefined,
-    };
+    return acceptProposal(readJson(rawContent), state, context);
   }
 }
 
@@ -253,42 +251,20 @@ export class OllamaProvider implements AssistantProvider {
         ],
       }),
     });
+    if (response.status === 404)
+      throw new Error(
+        `Ollama’da “${state.settings.model}” modeli yüklü değil. Bilgisayarında “ollama pull ${state.settings.model}” komutunu çalıştır.`,
+      );
+    if (response.status === 403)
+      throw new Error(
+        'Ollama bu siteye izin vermiyor. OLLAMA_ORIGINS ayarına sitenin adresini ekle.',
+      );
     if (!response.ok)
       throw new Error(
         `Yerel modele bağlanılamadı (${response.status}). Modeli ve adresi kontrol et.`,
       );
     const raw = (await response.json()) as { message?: { content?: string } };
-    let plan: Plan;
-    try {
-      plan = JSON.parse(raw.message?.content || '');
-    } catch {
-      throw new Error('Model geçerli bir işlem önerisi döndürmedi.');
-    }
-    if (
-      typeof plan.reply !== 'string' ||
-      !Array.isArray(plan.operations) ||
-      plan.operations.length > 100
-    )
-      throw new Error('Model yanıtının biçimi geçersiz.');
-    if (plan.operations.length)
-      applyOperations(
-        state,
-        plan.operations,
-        'assistant',
-        'Model önerisi doğrulaması',
-      );
-    const proposedContext =
-      plan.context && typeof plan.context === 'object' ? plan.context : context;
-    const safeContext: Context = {};
-    for (const key of ['lastId', 'lastProduct', 'topic'] as const)
-      if (typeof proposedContext[key] === 'string')
-        safeContext[key] = proposedContext[key]!.slice(0, 200);
-    return {
-      reply: plan.reply.slice(0, 10000),
-      operations: plan.operations,
-      context: safeContext,
-      recognized: true,
-    };
+    return acceptProposal(readJson(raw.message?.content), state, context);
   }
 }
 
@@ -353,40 +329,12 @@ export class CloudProxyAssistantProvider implements AssistantProvider {
     }
 
     const json = (await response.json()) as { success?: boolean; plan?: Plan };
-    const plan = json.plan;
-    if (
-      !plan ||
-      typeof plan.reply !== 'string' ||
-      !Array.isArray(plan.operations)
-    ) {
-      throw new Error('Sunucu geçerli bir işlem önerisi döndürmedi.');
-    }
-
-    if (plan.operations.length) {
-      applyOperations(
-        state,
-        plan.operations,
-        'assistant',
-        'Sunucu model önerisi doğrulaması',
-      );
-    }
-
-    const proposedContext =
-      plan.context && typeof plan.context === 'object' ? plan.context : context;
-    const safeContext: Context = {};
-    for (const key of ['lastId', 'lastProduct', 'topic'] as const) {
-      if (typeof proposedContext[key] === 'string') {
-        safeContext[key] = proposedContext[key]!.slice(0, 200);
-      }
-    }
-
-    return {
-      reply: plan.reply.slice(0, 10000),
-      operations: plan.operations,
-      context: safeContext,
-      recognized: plan.recognized !== false,
-      draftDetails: plan.draftDetails || undefined,
-    };
+    return acceptProposal(
+      json.plan,
+      state,
+      context,
+      'Sunucu geçerli bir işlem önerisi döndürmedi.',
+    );
   }
 }
 
@@ -629,46 +577,12 @@ export class ChainAssistantProvider implements AssistantProvider {
         .trim();
     }
 
-    let plan: Plan;
-    try {
-      plan = JSON.parse(rawContent);
-    } catch {
-      throw new Error('Model geçerli bir JSON yanıtı döndürmedi.');
-    }
-
-    if (
-      typeof plan.reply !== 'string' ||
-      !Array.isArray(plan.operations) ||
-      plan.operations.length > 100
-    ) {
-      throw new Error('Model yanıtının şeması geçersiz.');
-    }
-
-    if (plan.operations.length) {
-      applyOperations(
-        state,
-        plan.operations,
-        'assistant',
-        `Özel API (${entry.name}) önerisi doğrulaması`,
-      );
-    }
-
-    const proposedContext =
-      plan.context && typeof plan.context === 'object' ? plan.context : context;
-    const safeContext: Context = {};
-    for (const key of ['lastId', 'lastProduct', 'topic'] as const) {
-      if (typeof proposedContext[key] === 'string') {
-        safeContext[key] = proposedContext[key]!.slice(0, 200);
-      }
-    }
-
-    return {
-      reply: plan.reply.slice(0, 10000),
-      operations: plan.operations,
-      context: safeContext,
-      recognized: plan.recognized !== false,
-      draftDetails: plan.draftDetails || undefined,
-    };
+    return acceptProposal(
+      readJson(rawContent, 'Model geçerli bir JSON yanıtı döndürmedi.'),
+      state,
+      context,
+      'Model yanıtının şeması geçersiz.',
+    );
   }
 }
 

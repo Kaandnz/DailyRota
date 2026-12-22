@@ -293,7 +293,8 @@ function takeTime(
         Number(m[3]),
         Number(m[5]),
         m[1],
-        m[3].length === 2 || Number(m[3]) > 12,
+        // Ses tanıma "saat üçte"yi "03.00'te" yazar; yalnız "03:00" kesindir.
+        (m[4] === ':' && m[3].length === 2) || Number(m[3]) > 12,
       );
     // Noktalı sayı saat değilmiş; metne geri koy.
     p.text += ` ${m[0]}`;

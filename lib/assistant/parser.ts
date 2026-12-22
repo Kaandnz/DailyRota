@@ -534,6 +534,8 @@ function planTitle(p: Phrase): string {
     /\b(?:ekle|olustur|kaydet|yaz|unutma(?:yayim|yalim)?)[.!]?\s*$/,
     /\b(?:lazim|gerek(?:iyor|li)?|gerekecek|istiyorum|zorundayim)[.!]?\s*$/,
     /\b(?:acil(?:en)?|onemli|mutlaka|kesinlikle|cok onemli)\b\s*[:,]?/,
+    // "Perşembeye kadar": günü alınca geriye kalan söz.
+    /(?<!\bne )\bkadar\b/,
     /(?<!dogum )\b(?:saat|gunu|gun)\s*$/,
   ];
   for (const pattern of patterns) while (p.take(pattern));
@@ -617,7 +619,7 @@ const productPatterns = [
   /\b(?:da |de )?(?:almam|almamiz|almak) (?:lazim|gerek\w*|istiyorum)/,
   /\b(?:da |de )?(?:almaliyi[mz]|alinacak(?:lar)?|alacag(?:im|iz)|alalim|almayi unutma\w*|alir misin)\b/,
   /\b(?:da |de )?(?:ekle(?:r misin|yelim|yiver)?|yaz(?:ar misin)?|koy|at|siparis (?:et|ver)\w*)\b/,
-  /\b(?:lazim|gerek(?:iyor|li|ecek)?|istiyorum|kalmadi|bitmis|bitti|tukendi|azaldi|azaliyor|bitiyor|bitmek uzere|az kaldi|almisim)\b/,
+  /\b(?:lazim|gerek(?:iyor|li|ecek)?|istiyorum|kalmadi|bitmis|bitti|tukendi|kalmamis|azaldi|azalmis|azaliyor|bitiyor|bitmek uzere|az kaldi|almisim)\b/,
   /\bal(?=[.!]?\s*(?:$|[,;]|ve ))/,
 ];
 const staples =
@@ -804,7 +806,9 @@ const stock: Rule = (c) => {
   const all = c.items.filter((i) => i.kind === 'stock');
   const out = /\b(?:bitti|bitmis|kalmadi|kalmamis|tukendi)\b/.test(c.s);
   const low =
-    /\b(?:azaldi|azaliyor|bitiyor|bitmek uzere|az kaldi|bitecek)\b/.test(c.s);
+    /\b(?:azaldi|azalmis|azaliyor|bitiyor|bitmek uzere|az kaldi|bitecek)\b/.test(
+      c.s,
+    );
   if (out || low) {
     const goods = products(c.raw).filter((g) => g.title.split(' ').length < 5);
     if (!goods.length) return unsure(c, 'Hangi ürünün bittiğini söyle.');
@@ -1399,44 +1403,50 @@ const wholePurchase = (c: Scene) =>
   );
 
 const intentWords =
-  '(?:lazim|gerek\\w*|var|bitti|kalmadi|azaldi|ekle|yaz|hatirlat\\w*|harcadi[mk]|verdi[mk]|odedi[mk]|aldi[mk]|yedi[mk]|icti[mk]|yatti|kazandi[mk]|sattim|sil|iptal(?: et)?|tamamla|bitirdi[mk]|yapti[mk]|okudum|not al|ertele|tasi|geldi|tuttu|gitti|al|ara|[a-z]+[ae]c[ae]g[iu][mz]|borclu(?:yum)?)';
+  '(?:lazim|gerek\\w*|var|bitti|bitmis|kalmadi|kalmamis|azaldi|azalmis|azaliyor|tukendi|ekle|yaz|hatirlat\\w*|harcadi[mk]|verdi[mk]|odedi[mk]|aldi[mk]|yedi[mk]|icti[mk]|yatti|kazandi[mk]|sattim|sil|iptal(?: et)?|tamamla|bitirdi[mk]|yapti[mk]|okudum|not al|ertele|tasi|geldi|tuttu|gitti|al|ara|[a-z]+[ae]c[ae]g[iu][mz]|borclu(?:yum)?)';
 const intent = new RegExp(`\\b${intentWords}\\b|\\d\\s*(?:tl|lira|₺)`);
 /** Parça kendi başına bir istek mi, yoksa öncekinin devamı mı? */
 function standsAlone(fragment: string, c: Scene): boolean {
   const scene = makeScene(fragment, c);
   if (!intent.test(scene.s)) return false;
-  if (takeAmount(scene.phrase.clone())) return true;
-  // "ayın 15'inde ödeyeceğim": günü ve fiili çıkınca söz kalmıyorsa devamdır.
+  // "ayın 15'inde ödeyeceğim", "18000 lira": günü, tutarı ve fiili çıkınca
+  // söz kalmıyorsa yeni bir istek değil, öncekinin devamıdır.
   const p = scene.phrase.clone();
+  takeAmount(p);
   takeWhen(p, c.base, { now: c.now });
   while (p.take(new RegExp(`\\b${intentWords}\\b`)));
   return tidy(p.text).length > 1;
 }
+// Ses tanıma virgül koymaz; istek çoğu kez bu fiillerle biter.
+const requestEnd =
+  '(?<=(?<![a-zçğıöşü])(?:var|lazım|gerek|gerekiyor|bitti|bitmiş|kalmadı|kalmamış|azaldı|azalmış|tükendi|verdim|verdik|harcadım|ödedim|aldım|aldık|yedim|içtim|yattı|kazandım|geldi|ekle|yaz|hatırlat|bitirdim|tamamladım|yaptım|okudum|ertele|sil|gideceğim|yapacağım))';
+const separators = new RegExp(
+  `(\\s*[.;!\\n]\\s+|\\s*,\\s*(?!\\d)|\\s+(?:ve|bir de|ayrıca|sonra da)\\s+|${requestEnd}\\s+(?!m[ıiuü](?![a-zçğıöşü])))`,
+  'i',
+);
 /**
  * Türkçede fiil sonda olduğundan, fiilsiz parçalar bir sonrakine eklenir:
- * "kuaför var, peynir ve zeytin lazım" → ["kuaför var", "peynir ve zeytin lazım"].
+ * "kuaför var peynir ve zeytin lazım" → ["kuaför var", "peynir ve zeytin lazım"].
  */
 function splitRequests(c: Scene): string[] {
-  const parts = c.raw
-    .replace(/[.!\s]+$/, '')
-    .split(
-      /(\s*[.;!\n]\s+|\s*,\s*(?!\d)|\s+(?:ve|bir de|ayrıca|sonra da)\s+)/i,
-    );
+  const parts = c.raw.replace(/[.!\s]+$/, '').split(separators);
   const requests: string[] = [];
   let waiting = '';
+  let before = '';
+  const attach = (separator: string, text: string) => {
+    requests[requests.length - 1] += separator + text;
+  };
   for (let n = 0; n < parts.length; n += 2) {
     const separator = n ? parts[n - 1] : '';
+    if (!waiting) before = separator;
     const text = waiting ? waiting + separator + parts[n] : parts[n];
-    if (standsAlone(text, c)) {
-      requests.push(text.trim());
-      waiting = '';
-    } else if (requests.length && intent.test(normalize(parts[n]))) {
-      requests[requests.length - 1] += separator + text;
-      waiting = '';
-    } else waiting = text;
+    waiting = '';
+    if (standsAlone(text, c)) requests.push(text.trim());
+    else if (requests.length && intent.test(normalize(parts[n])))
+      attach(before, text);
+    else waiting = text;
   }
-  if (waiting && requests.length)
-    requests[requests.length - 1] += `, ${waiting}`;
+  if (waiting && requests.length) attach(before, waiting);
   return requests;
 }
 /** Birden çok isteği ayrı ayrı yorumlar; hepsi anlaşılıyorsa birleştirir. */

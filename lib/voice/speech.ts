@@ -18,7 +18,7 @@ export function speechError(code: string) {
   return code === 'not-allowed' || code === 'service-not-allowed'
     ? 'Mikrofon izni verilmedi. Komutunu yazarak devam edebilirsin.'
     : code === 'no-speech'
-      ? 'Ses duyamadım. Tekrar deneyebilirsin.'
+      ? 'Söylediğini duyamadım. Biraz daha yakından tekrar dene ya da yaz.'
       : 'Ses tanıma bağlantısı kurulamadı. Komutunu yazarak devam edebilirsin.';
 }
 /** Deliver once, after recognition ends; interim or canceled speech never executes. */
@@ -56,7 +56,10 @@ export function recognize(
     active = false;
     onEnd();
     const text = [...finals.values()].join(' ').trim();
-    if (text && !failed) onText(text);
+    if (failed) return;
+    // Kimi tarayıcı anlamadığında hata vermeden biter; sessiz kalma.
+    if (text) onText(text);
+    else onError(speechError('no-speech'));
   };
   recognition.start();
   return {

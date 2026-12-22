@@ -9,6 +9,7 @@ import {
 import type { Context, Operation, Plan, State } from '@/lib/core/types';
 import { needsConfirmation } from '@/lib/core/engine';
 import { ActionError, type ActionRequest } from '@/lib/core/actions';
+import { isQuestion } from '@/lib/assistant/answers';
 import { parseCommand } from '@/lib/assistant/parser';
 import {
   correctPurchase,
@@ -57,6 +58,12 @@ async function interpret(
   const provider = state.settings.aiProvider;
   const rules = () => parseCommand(text, state, context);
   if (provider === 'rules') return { plan: rules(), preview: false };
+  // Kayıtlardan yanıtlanabilen soru modele gitmez: yanıt kesin ve anında.
+  if (isQuestion(normalize(text))) {
+    const plan = rules();
+    if (plan.recognized && !plan.operations.length)
+      return { plan, preview: false };
+  }
   try {
     const providers = await import('@/lib/assistant/providers');
     const instance =

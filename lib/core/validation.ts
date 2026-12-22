@@ -11,7 +11,7 @@ const timestamp = (v: unknown) =>
   typeof v === 'string' &&
   /^\d{4}-\d{2}-\d{2}T/.test(v) &&
   Number.isFinite(Date.parse(v));
-const allowedKeys = new Set([
+export const itemKeys = new Set([
   'id',
   'kind',
   'title',
@@ -52,7 +52,7 @@ export function validateItem(value: unknown): asserts value is Item {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Kayıt biçimi geçersiz.');
   const r = value as Item;
-  if (Object.keys(r).some((k) => !allowedKeys.has(k)))
+  if (Object.keys(r).some((k) => !itemKeys.has(k)))
     throw new Error('Bilinmeyen kayıt alanı.');
   if (
     !safeString(r.id, 100) ||

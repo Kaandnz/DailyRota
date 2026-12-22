@@ -285,6 +285,31 @@ cases({
     "note Salon için perde ölçüsü 220'ye 180",
   ],
 });
+// Ses tanımanın gerçekte yazdığı biçim: virgülsüz, "üçte" yerine "03.00'te"
+cases({
+  "Yarın 03.00'te Kuaför var peynir ve zeytin lazım markete 350 lira verdim": [
+    'event Kuaför 2026-12-23 15:00',
+    'shopping Peynir',
+    'shopping Zeytin',
+    'expense Market 35000',
+  ],
+  "yarın akşam 20.30'da sinema var": ['event Sinema 2026-12-23 20:30'],
+  "her pazartesi saat 11.00'de spor yapmayı hatırlat": [
+    'task Spor yap 2026-12-28 11:00 weekly',
+  ],
+  "elektrik faturası 950 lira ayın 20'sinde": [
+    'update elektrik {"amount":95000,"date":"2027-01-20"}',
+  ],
+  'deterjan bitti raporu bitirdim': [
+    'stock Deterjan',
+    'shopping Deterjan',
+    'complete rapor',
+  ],
+  'Anneme perşembeye kadar bir hediye bakmam lazım, bir de evde kahve azalmış':
+    ['task Anneme bir hediye bak 2026-12-24', 'update kahve {"status":"low"}'],
+  'kirayı ödedim 18000 lira': ['expense Kira 1800000 Ev'],
+  "Ahmet'e 500 lira verdim borç olarak": ['debt Ahmet 50000 receivable'],
+});
 // Tek cümlede birden çok iş
 cases({
   'Yarın 3’te kuaför var, peynir ve zeytin lazım, markete 350 lira verdim': [
@@ -380,6 +405,8 @@ void test('gün ve saat anlatımları', () => {
     ['ay sonunda rapor', '2026-12-31', undefined, 'Rapor'],
     ["bugün 8'de maç", base, '20:00', 'Maç'],
     ['yarım saat sonra ocak', base, '15:30', 'Ocak'],
+    ["saat 03.00'te ara", base, '15:00', 'Ara'],
+    ['yarın 03:00 uçak', '2026-12-23', '03:00', 'Uçak'],
     ["3'ü çeyrek geçe otobüs", base, '15:15', 'Otobüs'],
     ["5'e çeyrek kala çıkış", base, '16:45', 'Çıkış'],
     ['25/12 parti', '2026-12-25', undefined, 'Parti'],

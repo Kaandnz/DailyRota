@@ -192,3 +192,28 @@ void test('Ollama cannot pass negative amounts or arbitrary operations to confir
     new OllamaProvider().interpret('Gider ekle', emptyState(), {}),
   );
 });
+void test('a silent end tells the user instead of closing quietly', () => {
+  const said: string[] = [];
+  const recognition: Recognition = {
+    lang: '',
+    continuous: false,
+    interimResults: false,
+    onresult: null,
+    onerror: null,
+    onend: null,
+    start: () => {},
+    stop: () => {},
+    abort: () => {},
+  };
+  recognize(
+    recognition,
+    () => {},
+    () => said.push('komut'),
+    (message) => said.push(message),
+    () => said.push('bitti'),
+  );
+  recognition.onend?.();
+  assert.equal(said[0], 'bitti');
+  assert.match(said[1], /duyamadım/);
+  assert.equal(said.length, 2);
+});
