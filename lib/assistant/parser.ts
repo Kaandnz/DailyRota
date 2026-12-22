@@ -1,922 +1,1465 @@
+import type {
+  Context,
+  Item,
+  ItemChanges,
+  Operation,
+  Plan,
+  State,
+} from '../core/types';
+import { addDays, money, normalize, today } from '../core/date';
+import { number } from '../core/amount';
+import { planCategory, spendingMatch } from '../core/categorize';
+import { isPayment, isPlan } from '../core/insights';
+import {
+  Phrase,
+  clearAmounts,
+  plainVerb,
+  takeAmount,
+  tidy,
+  toKurus,
+} from '../core/phrase';
 import { planSummary } from '../core/planner';
 import {
-  type State,
-  type Plan,
-  type Context,
-  type Item,
-  type Operation,
-  type DraftDetails,
-} from '../core/types';
-import {
-  today,
-  normalize,
-  parseAmount,
-  parseDate,
-  parseTime,
-  addDays,
-  addMonths,
-  money,
-  weekStart,
-  lastBusinessDayOfMonth,
-} from '../core/date';
-import {
-  briefing,
-  finance,
-  shoppingTotal,
-  monthlySubscriptions,
-} from '../core/selectors';
+  addProducts,
+  parseProduct,
+  parseQuickProducts,
+  type QuickProduct,
+} from '../core/shopping';
+import { takeWhen, type When } from '../core/when';
+import { answerQuestion, isQuestion } from './answers';
+import { findAll, findItem, whichOne } from './match';
+import { parsePurchaseFlow } from './purchase';
+import { dayText, reply, unsure, type Rule, type Scene } from './scene';
+import { parseFinancialSetupFlow } from './setup';
 
-const knownCategories: Record<string, string> = {
-  market: 'Market',
-  elma: 'Market',
-  meyve: 'Market',
-  sebze: 'Market',
-  süt: 'Market',
-  ekmek: 'Market',
-  peynir: 'Market',
-  yumurta: 'Market',
-  yemek: 'Yemek',
-  restoran: 'Yemek',
-  kahve: 'Yemek',
-  sunger: 'Ev',
-  deterjan: 'Ev',
-  temizlik: 'Ev',
-  yakit: 'Yakıt',
-  benzin: 'Yakıt',
-  motorin: 'Yakıt',
-  ulasim: 'Ulaşım',
-  taksi: 'Ulaşım',
-  otobus: 'Ulaşım',
-  fatura: 'Faturalar',
-  elektrik: 'Faturalar',
-  internet: 'Faturalar',
-  eglence: 'Eğlence',
-  sinema: 'Eğlence',
-  saglik: 'Sağlık',
-  eczane: 'Sağlık',
-  giyim: 'Giyim',
-  egitim: 'Eğitim',
-  spor: 'Spor',
+export { parsePurchaseFlow, parseFinancialSetupFlow };
+
+type Create = Extract<Operation, { type: 'create' }>;
+const create = (item: Create['item']): Operation => ({ type: 'create', item });
+const update = (id: string, changes: ItemChanges): Operation => ({
+  type: 'update',
+  id,
+  changes,
+});
+const repeats: Record<string, string> = {
+  daily: 'her gün',
+  weekly: 'her hafta',
+  monthly: 'her ay',
+  yearly: 'her yıl',
 };
-function category(text: string) {
-  return (
-    Object.entries(knownCategories).find(([key]) => text.includes(key))?.[1] ||
-    'Diğer'
-  );
-}
-function titleCase(s: string) {
-  return s.length ? s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1) : s;
-}
-function cleanProduct(s: string) {
-  return s
-    .replace(
-      /^(?:bugün |yarın |marketten |markete |market |alışverişe |alışveriş listesine |alışveriş listeme |listeye |evde |ev için )+/gi,
-      '',
-    )
-    .replace(
-      /\s*(?:almam (?:lazım|gerek|gerekiyor)|almalıyım|almayı|ekle|yaz|kalmadı|bitti|bitmiş|alınacak|alacağım|almak istiyorum|lazım|gerekiyor)[.!?]*$/gi,
-      '',
-    )
-    .replace(/\s*(?:ve)?\s*$/, '')
-    .replace(/[.!?]+$/, '')
-    .trim();
-}
-function products(s: string): { title: string; quantity: number }[] {
-  const cleaned = cleanProduct(s);
-  const chunks = cleaned.split(/\s*,\s*|\s+ve\s+/i);
-  const known = new Set([
-    'süt',
-    'yumurta',
-    'ekmek',
-    'deterjan',
-    'kahve',
-    'pirinç',
-    'makarna',
-    'peynir',
-    'yoğurt',
-    'su',
-    'çay',
-    'şeker',
-    'tuz',
-  ]);
-  const parts = chunks.flatMap((chunk) => {
-    const words = chunk.trim().split(/\s+/);
-    return words.length > 1 &&
-      words.every((w) => known.has(w.toLocaleLowerCase('tr-TR')))
-      ? words
-      : [chunk];
-  });
-  return parts
-    .map((p) => {
-      const m = p
-        .trim()
-        .match(
-          /^(\d+(?:[.,]\d+)?)\s*(?:adet|paket|kilo|kg|litre|tane)?\s*(.+)$/i,
-        );
-      return {
-        title: titleCase(cleanProduct(m ? m[2] : p)),
-        quantity: m ? Number(m[1].replace(',', '.')) : 1,
-      };
-    })
-    .filter((p) => p.title && p.title.length <= 100);
-}
-function matchItem(text: string, items: Item[], ctx: Context) {
-  const searchable = (value: string) =>
-    normalize(value).replace(/\btemiz[a-z]*/g, 'temiz');
-  const s = searchable(text);
-  if (/\b(onu|ona|bunu|buna)\b/.test(s) && ctx.lastId)
-    return items.find((i) => i.id === ctx.lastId);
-  const direct = items.filter((i) => s.includes(searchable(i.title)));
-  if (direct.length === 1) return direct[0];
-  const scored = items
-    .map((i) => {
-      const words = searchable(i.title)
-        .split(/\s+/)
-        .filter((w) => w.length > 2);
-      const hits = words.filter(
-        (w) => s.includes(w) || (w.endsWith('i') && s.includes(w.slice(0, -1))),
+const lower = (text: string) => text.toLocaleLowerCase('tr-TR');
+/** Tutar arandığında bulunan ilk para miktarı; metni değiştirmez. */
+const amountOf = (c: Scene) => takeAmount(c.phrase.clone());
+
+/** Hesap adı geçiyorsa bağlar ve adı metinden çıkarır: "Ziraat'ten". */
+function takeAccount(
+  p: Phrase,
+  items: Item[],
+  direction: 'from' | 'to' | 'any' = 'any',
+): Item | undefined {
+  const tail = {
+    from: "'?(?:[dt][ae]n|n?d[ae]n)",
+    to: "'?(?:y?[ae]|n[ae])",
+    any: "(?:'?(?:[dt][ae]n?|n?d[ae]n?|yl[ae]|l[ae]|y?[ae]|n[ae]))?",
+  }[direction];
+  for (const account of items.filter((i) => i.kind === 'account')) {
+    const full = normalize(account.title).trim();
+    const first = full.split(' ')[0];
+    for (const name of new Set([full, first])) {
+      if (name.length < 3) continue;
+      const escaped = name.replace(/[^a-z0-9 ]/g, '.');
+      const pattern = new RegExp(
+        `\\b${escaped}(?: (?:hesa[bp]\\w*?|kart\\w*?|banka\\w*?))??${tail}(?![a-z0-9])`,
       );
-      return {
-        item: i,
-        score: words.length ? hits.length / words.length : 0,
-        hits: hits.length,
-      };
-    })
-    .filter((x) => x.score >= 0.5)
-    .sort((a, b) => b.hits - a.hits);
-  if (scored.length === 1 || scored[0]?.hits > scored[1]?.hits)
-    return scored[0].item;
+      if (p.take(pattern)) return account;
+    }
+  }
   return undefined;
 }
 
-export function parsePurchaseFlow(
-  text: string,
-  s: string,
-  state: State,
-  context: Context,
-  base: string,
-  date?: string,
-): Plan | undefined {
-  if (!/(?:alisveris|harca|aldim|market)/.test(s)) return undefined;
+// ——— Not, ayar, düzeltme ———
+
+const note: Rule = (c) => {
+  const pattern =
+    /^(?:sunu |bunu )?not(?: al| olustur| ekle| birak| et| tut|larima ekle)?(?:ar misin)?\s*[,:]\s*|^(?:sunu |bunu )?not(?: al| olustur| ekle| birak| et)\s+|^notlarima (?:sunu )?ekle[,:]?\s*/;
+  const p = new Phrase(c.raw);
+  let text = '';
+  if (p.take(pattern)) text = p.text.trim();
+  else if (p.take(/\s*(?:diye |bunu )?not (?:al|et|ekle|birak)[.!]?$/))
+    text = p.text.trim();
+  if (!text) return undefined;
+  text = text.charAt(0).toLocaleUpperCase('tr-TR') + text.slice(1);
+  return reply(
+    c,
+    'Notun kaydedilecek.',
+    [
+      create({
+        kind: 'note',
+        title: text.split('\n')[0].slice(0, 60).trim(),
+        notes: text,
+        category: 'Diğer',
+        date: undefined,
+      }),
+    ],
+    { topic: 'note' },
+  );
+};
+
+const settings: Rule = (c) => {
+  const amount = amountOf(c);
+  if (amount && /\bbutce|\blimit|\bsinir/.test(c.s)) {
+    const match = /aylik|toplam|genel/.test(c.s)
+      ? undefined
+      : spendingMatch(c.s.replace(/butce\w*|limit\w*|sinir\w*/g, ' '));
+    if (!match)
+      return reply(
+        c,
+        `Aylık bütçen ${money(amount)} olarak kaydedilecek.`,
+        [{ type: 'settings', changes: { monthlyBudget: amount } }],
+        { topic: 'finance' },
+      );
+    const found = c.items.find(
+      (i) => i.kind === 'budget' && i.category === match.category,
+    );
+    return reply(
+      c,
+      `${match.category} için aylık sınır ${money(amount)} olarak kaydedilecek.`,
+      [
+        found
+          ? update(found.id, { amount })
+          : create({
+              kind: 'budget',
+              title: match.category,
+              category: match.category,
+              amount,
+              date: c.base,
+            }),
+      ],
+      { topic: 'finance' },
+    );
+  }
+  const p = new Phrase(c.raw);
+  const name =
+    p.match(/^(?:benim )?(?:adim|ismim) ([a-z]+(?: [a-z]+)?)[.!]?$/) ||
+    p.match(/^bana ([a-z]+) (?:de|diye seslen|diye hitap et)[.!]?$/);
+  if (name?.index !== undefined) {
+    const at = name.index + name[0].indexOf(name[1], name[0].indexOf(' '));
+    const said = tidy(p.text.slice(at, at + name[1].length));
+    return reply(c, `Sana ${said} diye seslenilecek.`, [
+      { type: 'settings', changes: { name: said } },
+    ]);
+  }
+  return undefined;
+};
+
+/** "Onu sil", "400 lira olacaktı", "kategorisi yemek olsun". */
+const correction: Rule = (c) => {
+  const item = c.items.find((i) => i.id === c.context.lastId);
+  if (!item) return undefined;
+  const amount = amountOf(c);
   if (
-    /(?:ne kadar|kadar para|en cok|gereksiz|karsilastir|gecen ay|harcamalarim|butce|kac|borc|borç|yakit|yakıt|benzin|mazot|kilometre|km|fatura|maas|maaş|transfer|havale|eft|kira|abone|aidat)/i.test(
-      text,
+    amount &&
+    item.amount &&
+    /^(?:hayir|yok|pardon|yanlis)?[\s,]*(?:tutar\w* |onu |fiyat\w* )?(?:[\d.,]+ ?(?:tl|lira) degil[\s,]*)?(?:₺ ?)?[\d.,]+ ?(?:tl|lira)?(?: (?:olsun|olacakti|olacak|yap|idi|ydi|degistir|duzelt|guncelle))?[.!]?$/.test(
+      c.s,
+    )
+  ) {
+    const p = c.phrase.clone();
+    const first = takeAmount(p);
+    const value = (/degil/.test(c.s) && takeAmount(p)) || first;
+    return reply(
+      c,
+      `${item.title} tutarı ${money(value)} olarak güncellenecek.`,
+      [update(item.id, { amount: value })],
+      { lastId: item.id },
+    );
+  }
+  const category =
+    /\bkategori/.test(c.s) && spendingMatch(c.s.replace(/kategori\w*/, ' '));
+  if (category)
+    return reply(
+      c,
+      `${item.title} kategorisi ${category.category} olarak güncellenecek.`,
+      [update(item.id, { category: category.category })],
+      { lastId: item.id },
+    );
+  return undefined;
+};
+
+const remove: Rule = (c) => {
+  if (
+    !/\b(?:sil|siler misin|iptal|kaldir|cikar|sildir)\b|\bvazgectim\b/.test(c.s)
+  )
+    return undefined;
+  const list = /\b(?:liste|alisveris)/.test(c.s);
+  if (/\bson (?:harca|gider|kayd|ekle)/.test(c.s)) {
+    const last = c.items
+      .filter((i) => /kayd|ekle/.test(c.s) || i.kind === 'expense')
+      .reduce<Item | undefined>(
+        (a, b) => (!a || b.createdAt >= a.createdAt ? b : a),
+        undefined,
+      );
+    return last
+      ? reply(
+          c,
+          `${last.title}${last.amount ? ` (${money(last.amount)})` : ''} silinecek.`,
+          [{ type: 'delete', id: last.id }],
+        )
+      : unsure(c, 'Silinecek kayıt yok.');
+  }
+  const pool = c.items.filter((i) =>
+    list ? i.kind === 'shopping' && !i.done : !i.done || i.kind === 'expense',
+  );
+  if (list) {
+    const all = findAll(c.s, pool);
+    if (all.length > 1)
+      return reply(
+        c,
+        `${all.map((i) => i.title).join(', ')} listeden silinecek.`,
+        all.map((i) => ({ type: 'delete', id: i.id })),
+      );
+  }
+  const { item, candidates } = findItem(
+    c.s.replace(/\b(?:iptal|sil|kaldir|cikar|listeden|listesinden)\w*/g, ' '),
+    pool,
+    c.context,
+  );
+  if (!item)
+    return unsure(
+      c,
+      candidates.length
+        ? whichOne(candidates)
+        : 'Silinecek kaydı bulamadım. Adını kayıttaki gibi yaz.',
+    );
+  return reply(
+    c,
+    list
+      ? `${item.title} alışveriş listesinden silinecek.`
+      : `${item.title} silinecek.`,
+    [{ type: 'delete', id: item.id }],
+    item.kind === 'shopping' ? { lastProduct: item.title } : {},
+  );
+};
+
+// ——— Ödeme, borç, hesap ———
+
+const pay: Rule = (c) => {
+  if (
+    !/(?:odedi[mk]?\b|odendi|tahsil ettim|borcumu kapattim|borcunu (?:odedi|kapatti|verdi)|parami verdi|yatirdim)/.test(
+      c.s,
     )
   )
     return undefined;
-
-  let statedTotal: number | undefined;
-  const totalMatch = text.match(
-    /(?:bugün\s+)?([\d.,]+)\s*(?:TL|lira|₺)\s*(?:'lik|lik|lık|lük|luk)?\s*(?:alışveriş|harcama|market\s+harcaması)/i,
+  const open = c.items.filter((i) => isPayment(i) && !i.done);
+  const { item, candidates } = findItem(
+    c.s.replace(/\b(?:odedi\w*|odendi|borc\w*|yatirdim)\b/g, ' '),
+    open,
+    c.context,
   );
-  if (totalMatch) {
-    statedTotal = parseAmount(`${totalMatch[1]} TL`);
-  }
-
-  const lines: {
-    title: string;
-    amount: number;
-    quantity?: number;
-    unit?: string;
-    category: string;
-  }[] = [];
-
-  const skipWords = new Set([
-    'alisveris',
-    'harcama',
-    'market',
-    'bugun',
-    'dun',
-    'yarin',
-    'aldim',
-    'yaptim',
-    'ettim',
-    'harcadim',
-    'alindi',
-    'odendi',
-    'tl',
-    'lira',
-    've',
-    'icin',
-    'kadar',
-    'tutarinda',
-    'dolar',
-    'euro',
-  ]);
-
-  // Pattern A: e.g. "100 TL elma", "100 TL'lik elma", "199 TL sünger"
-  const p1 =
-    /([\d.,]+)\s*(?:TL|lira|₺)(?:'lik|lik|lık|lük|luk)?\s+(?:(\d+(?:[.,]\d+)?)\s*(adet|paket|kilo|kg|litre|tane)?\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+(?:\s+[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+)?)/gi;
-  let m;
-  while ((m = p1.exec(text)) !== null) {
-    let rawTitle = m[4].trim();
-    rawTitle = rawTitle
-      .replace(
-        /\s+(?:aldım|yaptım|ettim|harcadım|aldik|alındı|aldık|alındı\.?)$/i,
-        '',
-      )
-      .trim();
-    const normTitle = normalize(rawTitle);
-    if (skipWords.has(normTitle) || normTitle.length < 2) continue;
-    const lineAmt = parseAmount(`${m[1]} TL`);
-    if (lineAmt && lineAmt > 0) {
-      lines.push({
-        title: titleCase(cleanProduct(rawTitle)),
-        amount: lineAmt,
-        quantity: m[2] ? Number(m[2].replace(',', '.')) : undefined,
-        unit: m[3] || undefined,
-        category: category(normalize(rawTitle)),
-      });
-    }
-  }
-
-  // Pattern B: e.g. "elma 100 TL, sünger 199 TL"
-  if (lines.length === 0) {
-    const p2 =
-      /(?:(\d+(?:[.,]\d+)?)\s*(adet|paket|kilo|kg|litre|tane)?\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+)\s+([\d.,]+)\s*(?:TL|lira|₺)/gi;
-    while ((m = p2.exec(text)) !== null) {
-      const rawTitle = m[3].trim();
-      const normTitle = normalize(rawTitle);
-      if (skipWords.has(normTitle) || normTitle.length < 2) continue;
-      const lineAmt = parseAmount(`${m[4]} TL`);
-      if (lineAmt && lineAmt > 0) {
-        lines.push({
-          title: titleCase(cleanProduct(rawTitle)),
-          amount: lineAmt,
-          quantity: m[1] ? Number(m[1].replace(',', '.')) : undefined,
-          unit: m[2] || undefined,
-          category: category(normalize(rawTitle)),
-        });
-      }
-    }
-  }
-
-  if (lines.length === 0) return undefined;
-  if (statedTotal === undefined && lines.length < 2) return undefined;
-
-  const linesTotal = lines.reduce((sum, l) => sum + l.amount, 0);
-  const totalAmount = statedTotal !== undefined ? statedTotal : linesTotal;
-
-  if (linesTotal > totalAmount) {
-    return {
-      reply: `Ürün tutarları toplamı (${money(linesTotal)}), belirtilen harcama toplamını (${money(totalAmount)}) aşıyor. Lütfen tutarları kontrol edip açıkla.`,
-      operations: [],
-      context,
-      recognized: false,
-      draftDetails: {
-        kind: 'purchase',
-        status: 'needs_clarification',
-        totalAmount,
-        lines,
-        unallocatedAmount: 0,
-        unallocatedCategory: 'Diğer',
-      },
-    };
-  }
-
-  // Check multiple matching stocks for ambiguity
-  for (const line of lines) {
-    const stockMatches = state.items.filter(
-      (i) =>
-        i.kind === 'stock' &&
-        normalize(i.title).includes(normalize(line.title)),
+  const amount = amountOf(c);
+  if (!item) {
+    // Kaydı yoksa "elektriğe 900 lira ödedim" düz bir giderdir.
+    if (amount) return undefined;
+    return unsure(
+      c,
+      candidates.length
+        ? whichOne(candidates)
+        : 'Bu ödemeyi kayıtlarında bulamadım. Tutarıyla söylersen gider olarak yazarım: “Elektriğe 900 lira ödedim”.',
     );
-    if (stockMatches.length > 1) {
-      return {
-        reply: `Birden fazla "${line.title}" stok kaydı bulundu (${stockMatches.map((x) => x.title).join(', ')}). Hangisini güncellemek istediğini açıkça belirt.`,
-        operations: [],
-        context,
-        recognized: false,
-        draftDetails: {
-          kind: 'purchase',
-          status: 'needs_clarification',
-          totalAmount,
-          lines,
-          unallocatedAmount: totalAmount - linesTotal,
-          unallocatedCategory: 'Diğer',
-        },
-      };
-    }
   }
+  const operations: Operation[] = [];
+  if (amount && amount !== item.amount)
+    operations.push(update(item.id, { amount }));
+  operations.push({ type: 'pay', id: item.id });
+  return reply(
+    c,
+    `${item.title}, ${money(amount || item.amount)} ${item.status === 'receivable' ? 'tahsil edildi' : 'ödendi'} olarak kaydedilecek.`,
+    operations,
+    { lastId: item.id, topic: 'finance' },
+  );
+};
 
-  const unallocated = totalAmount - linesTotal;
-  const stamp = new Date().toISOString();
-  const ops: Operation[] = [];
-
-  // 1. Single expense with purchase lines
-  ops.push({
-    type: 'create',
-    item: {
-      kind: 'expense',
-      title: 'Alışveriş',
-      amount: totalAmount,
-      category: 'Market',
-      date: date || base,
-      purchaseLines: lines.map((l) => ({
-        title: l.title,
-        amount: l.amount,
-        category: l.category,
-        quantity: l.quantity,
-        unit: l.unit,
-      })),
-    },
-  });
-
-  const shoppingSummary: {
-    title: string;
-    action: 'complete' | 'create';
-    matchedId?: string;
-  }[] = [];
-  const stockSummary: {
-    title: string;
-    action: 'update' | 'create';
-    quantity?: number;
-    note?: string;
-    matchedId?: string;
-  }[] = [];
-
-  // 2. Shopping list items
-  for (const line of lines) {
-    const match = state.items.find(
-      (i) =>
-        i.kind === 'shopping' &&
-        !i.done &&
-        normalize(i.title) === normalize(line.title),
+const debt: Rule = (c) => {
+  if (!/\b(?:borc|odunc)/.test(c.s)) return undefined;
+  const p = c.phrase.clone();
+  const amount = takeAmount(p);
+  if (!amount) return undefined;
+  const theirs = /\bbana\b/.test(c.s);
+  const receivable =
+    /(?:borc|odunc) (?:olarak )?ver|verdim|bana.*borc|borc\w* aldi\b/.test(
+      c.s,
+    ) && !/bana .*verdi\b/.test(c.s);
+  p.take(/\b(?:borc\w*|odunc\w*)(?: (?:olarak|para))?/);
+  p.take(/\b(?:verdim|verdi|aldim|aldi|var|olarak|ekle|yaz)\b/);
+  p.take(/\b(?:bana|benden|benim|ona)\b/);
+  const when = takeWhen(p, c.base, { now: c.now });
+  let name = tidy(p.text).replace(/\s*(?:için|olarak)$/i, '');
+  const cut = name.search(/['’]/);
+  if (cut > 1) name = name.slice(0, cut);
+  else if (!theirs)
+    name = name.replace(
+      /(?<=[^\s]{2})(?:[dt][ae]n|y[ae]|(?<=[^aeıioöuü])[ae])$/i,
+      '',
     );
-    if (match) {
-      ops.push({ type: 'complete', id: match.id });
-      shoppingSummary.push({
-        title: line.title,
-        action: 'complete',
-        matchedId: match.id,
-      });
-    } else {
-      ops.push({
-        type: 'create',
-        item: {
-          kind: 'shopping',
-          title: line.title,
-          category: line.category,
-          quantity: line.quantity || 1,
-          unit: line.unit || 'adet',
-          price: line.amount,
-          done: true,
-          completedAt: stamp,
-        },
-      });
-      shoppingSummary.push({ title: line.title, action: 'create' });
-    }
-  }
-
-  // 3. Stock items
-  for (const line of lines) {
-    const match = state.items.find(
-      (i) => i.kind === 'stock' && normalize(i.title) === normalize(line.title),
+  if (!name || name.length > 60)
+    return unsure(
+      c,
+      'Kimin borcu olduğunu da söyle: “Ahmet’e 500 lira borç verdim”.',
     );
-    if (match) {
-      if (line.quantity) {
-        ops.push({
-          type: 'update',
-          id: match.id,
-          changes: {
-            quantity: (match.quantity || 0) + line.quantity,
-            status: 'available',
-          },
-        });
-        stockSummary.push({
-          title: line.title,
-          action: 'update',
-          quantity: (match.quantity || 0) + line.quantity,
-          matchedId: match.id,
-        });
-      } else {
-        ops.push({
-          type: 'update',
-          id: match.id,
-          changes: { status: 'available' },
-        });
-        stockSummary.push({
-          title: line.title,
-          action: 'update',
-          note: 'Miktar bilinmiyor',
-          matchedId: match.id,
-        });
-      }
-    } else {
-      if (line.quantity) {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'stock',
-            title: line.title,
-            quantity: line.quantity,
-            unit: line.unit || 'adet',
-            status: 'available',
-            category: line.category,
-          },
-        });
-        stockSummary.push({
-          title: line.title,
-          action: 'create',
-          quantity: line.quantity,
-        });
-      } else {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'stock',
-            title: line.title,
-            status: 'available',
-            category: line.category,
-          },
-        });
-        stockSummary.push({
-          title: line.title,
-          action: 'create',
-          note: 'Miktar bilinmiyor',
-        });
-      }
-    }
-  }
+  return reply(
+    c,
+    `${name} için ${money(amount)} ${receivable ? 'alacak' : 'borç'}${when.date ? `, ${dayText(when.date, c.base)}` : ''} kaydedilecek.`,
+    [
+      create({
+        kind: 'debt',
+        title: name,
+        amount,
+        date: when.date || c.base,
+        status: receivable ? 'receivable' : 'payable',
+      }),
+    ],
+    { topic: 'finance' },
+  );
+};
 
-  let reply = `Finans: Bugüne tek alışveriş gideri: ${money(totalAmount)}\n`;
-  reply += `Ürün detayları: ${lines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
-  if (unallocated > 0) {
-    reply += `Açıklanmayan bölüm: ${money(unallocated)} — Diğer\n`;
-  }
-  reply +=
-    'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
-  reply += `Ev stoğu: ${lines.map((l) => l.title).join(' ve ')} güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek`;
-
-  const draftDetails: DraftDetails = {
-    kind: 'purchase',
-    status: 'ready',
-    totalAmount,
-    lines: lines.map((l) => ({
-      title: l.title,
-      amount: l.amount,
-      category: l.category,
-      quantity: l.quantity,
-      unit: l.unit,
-    })),
-    unallocatedAmount: unallocated,
-    unallocatedCategory: 'Diğer',
-    shoppingItems: shoppingSummary,
-    stockItems: stockSummary,
-  };
-
-  return {
-    reply,
-    operations: ops,
-    context: { ...context, topic: 'finance', lastProduct: lines.at(-1)?.title },
-    recognized: true,
-    draftDetails,
-  };
-}
-
-const bankKeywords = [
-  {
-    key: 'yapikredi',
-    name: 'Yapı Kredi',
-    pattern: /\byap[iı]\s*kred[iı](?:(?:de|da|ye|ya|e|a)?\b)?/i,
-  },
-  { key: 'akbank', name: 'Akbank', pattern: /\bakbank(?:(?:ta|te|a|e)?\b)?/i },
-  {
-    key: 'garanti',
-    name: 'Garanti BBVA',
-    pattern: /\bgaranti(?:\s*bbva)?(?:(?:da|de|ya|ye|a|e)?\b)?/i,
-  },
-  {
-    key: 'isbank',
-    name: 'İş Bankası',
-    pattern: /\bi[sş]\s*bankas[iı](?:(?:nda|nde|na|ne)?\b)?/i,
-  },
-  {
-    key: 'ziraat',
-    name: 'Ziraat Bankası',
-    pattern: /\bziraat(?:\s*bankas[iı])?(?:(?:ta|te|a|e)?\b)?/i,
-  },
-  {
-    key: 'vakifbank',
-    name: 'VakıfBank',
-    pattern: /\bvak[iı]f(?:bank)?(?:(?:ta|te|a|e)?\b)?/i,
-  },
-  {
-    key: 'halkbank',
-    name: 'Halkbank',
-    pattern: /\bhalk(?:bank)?(?:(?:ta|te|a|e)?\b)?/i,
-  },
-  { key: 'enpara', name: 'Enpara', pattern: /\benpara(?:(?:da|de|ya|ye)?\b)?/i },
-  {
-    key: 'qnb',
-    name: 'QNB Finansbank',
-    pattern: /\b(?:qnb|finansbank)(?:(?:da|de)?\b)?/i,
-  },
-  {
-    key: 'denizbank',
-    name: 'DenizBank',
-    pattern: /\bdeniz(?:bank)?(?:(?:te|ta)?\b)?/i,
-  },
-  { key: 'teb', name: 'TEB', pattern: /\bteb(?:(?:de|da)?\b)?/i },
-  { key: 'ing', name: 'ING', pattern: /\bing(?:(?:\s*bank)?(?:de|da)?\b)?/i },
-  {
-    key: 'kuveytturk',
-    name: 'Kuveyt Türk',
-    pattern: /\bkuveyt\s*t[uü]rk(?:(?:te|ta)?\b)?/i,
-  },
-  {
-    key: 'fibabanka',
-    name: 'Fibabanka',
-    pattern: /\bfibabanka(?:(?:da|de)?\b)?/i,
-  },
-  { key: 'papara', name: 'Papara', pattern: /\bpapara(?:(?:da|de)?\b)?/i },
-  { key: 'tosla', name: 'Tosla', pattern: /\btosla(?:(?:da|de)?\b)?/i },
-  { key: 'nakit', name: 'Nakit', pattern: /\bnakit(?:(?:te|ta)?\b)?/i },
-];
-
-const bankPatternNames =
-  'yap[iı]\\s*kred[iı]|akbank|garanti(?:\\s*bbva)?|i[sş]\\s*bankas[iı]|ziraat(?:\\s*bankas[iı])?|vak[iı]f(?:bank)?|halk(?:bank)?|enpara|qnb|finansbank|deniz(?:bank)?|teb|ing|kuveyt\\s*t[uü]rk|fibabanka|papara|tosla|nakit';
-
-const billKeywords = [
-  {
-    key: 'telefon',
-    title: 'Telefon faturası',
-    category: 'Faturalar',
-    pattern: /\btelefon(?:\s*faturas[iı]|\s*faturam)?\b/i,
-  },
-  {
-    key: 'internet',
-    title: 'İnternet faturası',
-    category: 'Faturalar',
-    pattern: /\binternet(?:\s*faturas[iı]|\s*faturam)?\b/i,
-  },
-  {
-    key: 'elektrik',
-    title: 'Elektrik faturası',
-    category: 'Faturalar',
-    pattern: /\belektrik(?:\s*faturas[iı]|\s*faturam)?\b/i,
-  },
-  {
-    key: 'su',
-    title: 'Su faturası',
-    category: 'Faturalar',
-    pattern: /\bsu(?:\s*faturas[iı]|\s*faturam)?\b/i,
-  },
-  {
-    key: 'dogalgaz',
-    title: 'Doğalgaz faturası',
-    category: 'Faturalar',
-    pattern: /\b(?:do[gğ]algaz|gaz)(?:\s*faturas[iı]|\s*faturam)?\b/i,
-  },
-  {
-    key: 'kira',
-    title: 'Ev kirası',
-    category: 'Ev',
-    pattern: /\b(?:ev\s*)?kiras?[iı]?(?:m)?\b/i,
-  },
-  {
-    key: 'aidat',
-    title: 'Apartman aidatı',
-    category: 'Ev',
-    pattern: /\b(?:apartman\s*)?aidat(?:[iı]m)?\b/i,
-  },
-  {
-    key: 'netflix',
-    title: 'Netflix',
-    category: 'Abonelik',
-    pattern: /\bnetflix\b/i,
-  },
-  {
-    key: 'spotify',
-    title: 'Spotify',
-    category: 'Abonelik',
-    pattern: /\bspotify\b/i,
-  },
-  {
-    key: 'youtube',
-    title: 'YouTube Premium',
-    category: 'Abonelik',
-    pattern: /\byoutube(?:\s*premium)?\b/i,
-  },
-];
-
-function parseAmountValue(str: string): number | undefined {
-  if (!str) return undefined;
-  let cleaned = str.trim().replace(/\s+/g, '');
-  cleaned = cleaned.replace(/tl|lira|₺/gi, '');
-  const binMatch = str.match(/(\d+(?:[.,]\d+)?)\s*bin/i);
-  if (binMatch) {
-    const n = Number(binMatch[1].replace(',', '.'));
-    if (Number.isFinite(n) && n > 0) return Math.round(n * 1000 * 100);
-  }
-  if (cleaned.includes(','))
-    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
-  else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) cleaned = cleaned.replace(/\./g, '');
-  const num = Math.round(Number(cleaned) * 100);
-  return Number.isFinite(num) && num > 0 ? num : undefined;
-}
-
-export function parseFinancialSetupFlow(
-  raw: string,
-  s: string,
-  state: State,
-  context: Context,
-  base: string,
-): Plan | undefined {
+const transfer: Rule = (c) => {
   if (
-    /(?:ne kadar|kadar para|kac para|en cok|karsilastir|durum|goster|ozet|liste)/i.test(
-      s,
+    !/\b(?:aktar|transfer|havale|eft|gonder|attim|gecirdim|cektim|yatirdim|kart borcu)/.test(
+      c.s,
+    )
+  )
+    return undefined;
+  const p = c.phrase.clone();
+  const amount = takeAmount(p);
+  if (!amount) return undefined;
+  let from = takeAccount(p, c.items, 'from');
+  const rest = c.items.filter((i) => i.id !== from?.id);
+  let to = takeAccount(p, rest, 'to');
+  if (from && !to && /cektim/.test(c.s))
+    to = rest.find(
+      (i) =>
+        i.kind === 'account' &&
+        (i.category === 'Nakit' || /nakit|cuzdan/.test(normalize(i.title))),
+    );
+  if (!from || !to) {
+    // Tek banka hesabı varsa kart borcu oradan ödenmiştir.
+    const banks = rest.filter(
+      (i) => i.kind === 'account' && i.category !== 'Kart' && i.id !== to?.id,
+    );
+    if (!from && to?.category === 'Kart' && banks.length) from = banks[0];
+    else if (from || to)
+      return reply(
+        c,
+        'Hangi hesaptan hangisine olduğunu söyle: “Ziraat’ten nakite 500 lira aktardım”.',
+      );
+    if (!from || !to) return undefined;
+  }
+  const when = takeWhen(p, c.base, { past: true, now: c.now });
+  return reply(
+    c,
+    `${from.title} hesabından ${to.title} hesabına ${money(amount)} aktarım kaydedilecek.`,
+    [
+      create({
+        kind: 'transfer',
+        title: 'Transfer',
+        amount,
+        accountId: from.id,
+        toAccountId: to.id,
+        date: when.date || c.base,
+      }),
+    ],
+    { topic: 'finance' },
+  );
+};
+
+// ——— Plan ———
+
+const moveVerbs =
+  /\b(?:ertele\w*|tasi\w*|kaydir\w*|oteler?\w*|cek|alindi|degisti\w*|vaktim yok)\b/;
+const reschedule: Rule = (c) => {
+  const strong = moveVerbs.test(c.s);
+  if (!strong && !/\b(?:al|aldim|oldu|olsun|yap)[.!]?$/.test(c.s))
+    return undefined;
+  if (amountOf(c)) return undefined;
+  const plans = c.items.filter((i) => isPlan(i) && !i.done);
+  const { item, candidates } = findItem(c.s, plans, c.context);
+  const p = c.phrase.clone();
+  // "Yarınki sporu cumaya taşı": ilk gün kaydı, ikincisi hedefi anlatır.
+  let when = takeWhen(p, c.base, { now: c.now });
+  const second = takeWhen(p, c.base, { now: c.now });
+  if (second.date) when = { ...when, ...second };
+  const noTime = /vaktim yok/.test(c.s);
+  if (!item) {
+    if (!strong)
+      return eventWords.test(c.s) &&
+        when.time &&
+        /\b(?:al|oldu|olsun)\b/.test(c.s)
+        ? reply(c, 'Böyle bir randevu bulamadım. Adını kayıttaki gibi söyle.')
+        : undefined;
+    return unsure(
+      c,
+      candidates.length
+        ? whichOne(candidates)
+        : 'Hangi işi taşıyacağımı bulamadım. Adını kayıttaki gibi söyle.',
+    );
+  }
+  if (!strong && !when.date) return undefined;
+  const saysDay =
+    noTime || takeWhen(c.phrase.clone(), c.base, {}).date !== undefined;
+  const target = noTime
+    ? addDays(c.base, 1)
+    : saysDay && when.date
+      ? when.date
+      : addDays(c.base, 1);
+  const time = when.time && when.time !== item.time ? when.time : undefined;
+  // Yalnız saat söylendiyse gün aynı kalır.
+  const onlyTime =
+    !!when.time &&
+    !/(?:gun|yarin|hafta|ay|pazar|sali|carsamba|persembe|cuma|\d+ \w+)/.test(
+      c.s.replace(/saat \S+|\d+[:.]\d+\S*|\d+'\S+/g, ''),
+    );
+  const changes: ItemChanges = {
+    ...(onlyTime ? {} : { date: target }),
+    ...(time ? { time } : {}),
+  };
+  if (!Object.keys(changes).length) return undefined;
+  const day = onlyTime ? item.date : target;
+  const advice = noTime
+    ? '\n\n' +
+      planSummary(
+        {
+          ...c.state,
+          items: c.items.map((i) =>
+            i.id === item.id ? { ...i, date: target } : i,
+          ),
+        },
+        c.base,
+      )
+    : '';
+  return reply(
+    c,
+    `${item.title}, ${dayText(day, c.base, time || item.time)} olarak taşınacak.${advice}`,
+    [update(item.id, changes)],
+    { lastId: item.id, topic: 'plan' },
+  );
+};
+
+const complete: Rule = (c) => {
+  if (
+    !/\b(?:bitirdi[mk]|bitti|tamamla\w*|tamamdir|hallettim|hallettik|hallet|yapti[mk]|yapildi|gitti[mk]|ictim|okudum|kostum|yurudum|calistim|aradim|temizledim|supurdum|yikadim|suladim|uyudum|attim|goturdum|gonderdim)\b/.test(
+      c.s,
+    ) ||
+    amountOf(c)
+  )
+    return undefined;
+  const p = c.phrase.clone();
+  const when = takeWhen(p, c.base, { past: true, now: c.now });
+  const day = when.date && when.date <= c.base ? when.date : c.base;
+  const habits = c.items.filter((i) => i.kind === 'habit');
+  const goal = p.match(
+    /\b(\d+|bir|iki|uc) ([a-z]+)\w* (?:bitirdim|okudum|kostum|yurudum)/,
+  );
+  if (goal) {
+    const target = c.items.find(
+      (i) =>
+        i.kind === 'goal' &&
+        i.unit !== 'TL' &&
+        !!i.unit &&
+        normalize(goal[2]).startsWith(normalize(i.unit).slice(0, 4)),
+    );
+    const count = Number({ bir: 1, iki: 2, uc: 3 }[goal[1]] ?? goal[1]);
+    if (target && count)
+      return reply(
+        c,
+        `${target.title} hedefine ${count} ${target.unit} eklenecek.`,
+        [{ type: 'contribute', id: target.id, amount: count }],
+        { lastId: target.id },
+      );
+  }
+  const text = p.plain;
+  const habit = findItem(text, habits, {}).item;
+  const plan = findItem(
+    text,
+    c.items.filter((i) => isPlan(i) && !i.done),
+    c.context,
+  );
+  if (
+    habit &&
+    !(
+      plan.item &&
+      normalize(plan.item.title) !== normalize(habit.title) &&
+      /bitirdim|tamamla/.test(c.s)
     )
   ) {
+    const dates = habit.completedDates || [];
+    if (dates.includes(day))
+      return reply(c, `${habit.title} ${dayText(day, c.base)} zaten işaretli.`);
+    return reply(
+      c,
+      `${habit.title} ${dayText(day, c.base)} için işaretlenecek.`,
+      [
+        day === c.base
+          ? { type: 'complete', id: habit.id }
+          : update(habit.id, { completedDates: [...dates, day].sort() }),
+      ],
+      { lastId: habit.id, topic: 'plan' },
+    );
+  }
+  if (plan.item)
+    return reply(
+      c,
+      `${plan.item.title} tamamlanacak.`,
+      [{ type: 'complete', id: plan.item.id }],
+      { lastId: plan.item.id, topic: 'plan' },
+    );
+  if (/\bbitti\b/.test(c.s)) return undefined;
+  return unsure(
+    c,
+    plan.candidates.length
+      ? whichOne(plan.candidates)
+      : 'Bunu açık işlerin veya alışkanlıkların arasında bulamadım.',
+  );
+};
+
+const eventWords =
+  /\b(?:randevu|toplanti|gorusme|bulusma|sinav|mulakat|dugun|nisan toreni|dogum gun|yil donum|yildonum|konser|mac(?![a-z])|ucus|muayene|kontrol(?:u|um)|parti|ders(?:i|im)|yemegi|sinema|tiyatro|disci|kuafor|berber|gorusmesi|kahvalti)/;
+function planTitle(p: Phrase): string {
+  // "…diye", "…hatırlat", "…görevi ekle" gibi söyleyiş kalıplarını at.
+  const patterns = [
+    /\b(?:diye |icin )?(?:bana )?(?:hatirlatma|animsatici|alarm)\w*(?: (?:kur|koy|olustur|ekle|ayarla))?(?:ar misin|er misin)?/,
+    /\b(?:diye )?(?:bana )?hatirlat(?:ir misin|sana|in)?\b/,
+    /\b(?:diye )?(?:yeni )?(?:gorev|is|yapilacak(?:lar)?(?:a|ima| listesine)?|takvim(?:e|ime)|ajanda(?:ya|ma)|plan(?:a|ima)?) (?:ekle|olustur|yaz|kaydet|koy)\b/,
+    /\b(?:gorev|is) (?:olarak )?(?:ekle|olustur|yaz)\b/,
+    /^\s*(?:yeni )?(?:gorev|randevu|toplanti|etkinlik) (?:ekle|olustur|kaydet)\s*[:,-]?/,
+    /\b(?:ekle|olustur|kaydet|yaz|unutma(?:yayim|yalim)?)[.!]?\s*$/,
+    /\b(?:lazim|gerek(?:iyor|li)?|gerekecek|istiyorum|zorundayim)[.!]?\s*$/,
+    /\b(?:acil(?:en)?|onemli|mutlaka|kesinlikle|cok onemli)\b\s*[:,]?/,
+    /(?<!dogum )\b(?:saat|gunu|gun)\s*$/,
+  ];
+  for (const pattern of patterns) while (p.take(pattern));
+  if (p.has(/\brandevu(?:m|muz)?(?: var| al\w*)?\s*[.!]?\s*$/)) {
+    p.take(/\brandevu(?:m|muz)?(?: var| al\w*)?\s*[.!]?\s*$/);
+    const name = tidy(p.text);
+    return name ? `${name} randevusu` : 'Randevu';
+  }
+  p.take(/(?<=[a-z]) (?:var|olacak|yapilacak)\s*[.!]?\s*$/);
+  const title = tidy(p.text).replace(
+    /(antı|ınav|ülakat|ers)(?:[ıi]m|m)$/i,
+    '$1',
+  );
+  return tidy(plainVerb(title));
+}
+const plan: Rule = (c) => {
+  const asked =
+    /\b(?:hatirlat|gorev|yapilacak|takvim|ajanda|animsat|alarm|etkinlik)/.test(
+      c.s,
+    );
+  const planned =
+    /(?<!\bal)m[ae]m (?:lazim|gerek)|(?<!\bal)m[ae]l[iu]y[iu][mz]\b|(?<!\bal)[ae]c[ae]g[iu][mz]\b|\bunutma/.test(
+      c.s,
+    );
+  const event = eventWords.test(c.s);
+  const p = c.phrase.clone();
+  if (takeAmount(p.clone()) && !asked) return undefined;
+  const when: When = takeWhen(p, c.base, { now: c.now });
+  const timed = !!(when.date || when.time || when.repeat);
+  if (!asked && !planned && !timed && !(event && /\bvar\b|randevu/.test(c.s)))
     return undefined;
-  }
-
-  const ops: Operation[] = [];
-  const explanations: string[] = [];
-  const consumedRanges: [number, number][] = [];
-
-  function isConsumed(start: number, end: number) {
-    return consumedRanges.some(
-      ([cs, ce]) => Math.max(start, cs) < Math.min(end, ce),
-    );
-  }
-  function markConsumed(start: number, end: number) {
-    consumedRanges.push([start, end]);
-  }
-
-  // 1. Credit card debts & loans
-  const debtPattern = new RegExp(
-    `(?:\\b(${bankPatternNames})\\s+)?\\b(?:kred[iı]+(?:\\s*kart[iı]?(?:na|ma|a|e|inda|inde)?)|kart[iı]?(?:na|ma|a|e|inda|inde)?)\\s+([\\d.,]+(?:\\s*bin)?)\\s*(?:tl|lira|₺)?\\s*(?:borcluyum|borcum\\s*var|borcu)`,
-    'gi',
+  if (!asked && !planned && !event && productRequest.test(c.s))
+    return undefined;
+  const urgent = /\b(?:acil|onemli|mutlaka|kesinlikle)/.test(c.s);
+  const title = planTitle(p);
+  if (!title || title.length < 2)
+    return unsure(c, 'Ne yapılacağını da söyle: “Yarın 10’da bankayı ara”.');
+  const birthday = /\b(?:dogum gun|yil ?donum)/.test(c.s);
+  const kind = event ? 'event' : 'task';
+  const repeat = when.repeat || (birthday ? 'yearly' : 'none');
+  const vehicle = /\b(?:araba|arac|lastik|servis)/.test(c.s)
+    ? c.items.filter((i) => i.kind === 'vehicle')
+    : [];
+  const item = (date?: string): Operation =>
+    create({
+      kind,
+      title,
+      date,
+      ...(when.time ? { time: when.time } : {}),
+      repeat,
+      priority: urgent ? 'high' : 'normal',
+      reminder: date ? (when.reminder ?? (birthday ? 1440 : 15)) : undefined,
+      category: birthday ? 'Özel gün' : planCategory(c.s),
+      done: false,
+      ...(vehicle.length === 1 ? { vehicleId: vehicle[0].id } : {}),
+    });
+  const dates = [when.date, ...(when.also || [])];
+  return reply(
+    c,
+    `${title}${
+      when.date
+        ? `, ${dates.map((d) => dayText(d, c.base)).join(' ve ')}${when.time ? ` ${when.time}` : ''}`
+        : ''
+    }${repeat !== 'none' ? `, ${repeats[repeat]},` : ''} ${when.date ? 'için' : 'işlerine'} ${when.date ? 'kaydedilecek' : 'eklenecek'}.`.replace(
+      /, için/,
+      ' için',
+    ),
+    dates.map(item),
+    { topic: 'plan' },
   );
+};
 
-  let dMatch: RegExpExecArray | null;
-  while ((dMatch = debtPattern.exec(s)) !== null) {
-    const fullMatch = dMatch[0];
-    const bankPrefix = dMatch[1] ? dMatch[1].trim() : '';
-    const amtStr = dMatch[2];
-    const amt = parseAmountValue(amtStr);
+// ——— Alışveriş ve ev ———
 
-    let bankName = '';
-    if (bankPrefix) {
-      for (const b of bankKeywords) {
-        if (b.pattern.test(bankPrefix)) {
-          bankName = b.name;
-          break;
-        }
-      }
-    }
-    const title = bankName ? `${bankName} Kredi Kartı` : 'Kredi Kartı';
-    if (amt) {
-      const existing = state.items.find(
-        (i) =>
-          i.kind === 'debt' &&
-          !i.done &&
-          normalize(i.title).includes(normalize(title)),
-      );
-      if (existing) {
-        ops.push({ type: 'update', id: existing.id, changes: { amount: amt } });
-      } else {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'debt',
-            title,
-            amount: amt,
-            status: 'payable',
-            category: bankName ? 'Kredi Kartı' : 'Diğer',
-            date: base,
-          },
-        });
-      }
-      explanations.push(`${title}: ${money(amt)} borç`);
-      markConsumed(dMatch.index, dMatch.index + fullMatch.length);
-    }
-  }
-
-  // Standalone personal debts
-  const personalDebtPattern =
-    /\b([a-zçğıöşü]+)['’]?(?:e|a|ye|ya)\s+([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?\s*(?:borcluyum|borcum\s*var)/gi;
-  let pdMatch: RegExpExecArray | null;
-  while ((pdMatch = personalDebtPattern.exec(s)) !== null) {
-    if (isConsumed(pdMatch.index, pdMatch.index + pdMatch[0].length)) continue;
-    const person = pdMatch[1];
-    if (['kredi', 'kart', 'karta', 'hesabima'].includes(person)) continue;
-    const amt = parseAmountValue(pdMatch[2]);
-    if (amt) {
-      const title = titleCase(person);
-      const existing = state.items.find(
-        (i) =>
-          i.kind === 'debt' &&
-          !i.done &&
-          normalize(i.title) === normalize(title),
-      );
-      if (existing) {
-        ops.push({ type: 'update', id: existing.id, changes: { amount: amt } });
-      } else {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'debt',
-            title,
-            amount: amt,
-            status: 'payable',
-            category: 'Diğer',
-            date: base,
-          },
-        });
-      }
-      explanations.push(`${title}: ${money(amt)} borç`);
-      markConsumed(pdMatch.index, pdMatch.index + pdMatch[0].length);
-    }
-  }
-
-  // 2. Bank Accounts
-  for (const b of bankKeywords) {
-    const bankMatches = [...s.matchAll(new RegExp(b.pattern.source, 'gi'))];
-    for (const bm of bankMatches) {
-      const idx = bm.index ?? 0;
-      if (isConsumed(idx, idx + bm[0].length)) continue;
-
-      const afterText = s.slice(idx + bm[0].length, idx + bm[0].length + 60);
-      const amtMatch = afterText.match(
-        /^\s*(?:hesab[iı]mda\s+)?(?:bakiyem\s+)?([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?(?:\s*var|\s*param\s*var|\s*bakiye)?/i,
-      );
-      if (amtMatch) {
-        const amt = parseAmountValue(amtMatch[1]);
-        if (amt) {
-          const existing = state.items.find(
-            (i) =>
-              i.kind === 'account' &&
-              normalize(i.title).includes(normalize(b.name)),
-          );
-          if (existing) {
-            ops.push({
-              type: 'update',
-              id: existing.id,
-              changes: { balance: amt },
-            });
-          } else {
-            ops.push({
-              type: 'create',
-              item: {
-                kind: 'account',
-                title: b.name,
-                balance: amt,
-                category: 'Banka',
-              },
-            });
-          }
-          explanations.push(`${b.name} hesabı: ${money(amt)} bakiye`);
-          markConsumed(idx, idx + bm[0].length + amtMatch[0].length);
-        }
-      }
-    }
-  }
-
-  // 3. Salary / Income
-  if (/maas|gelir/i.test(s) && /her\s*ay|yatiyor|hesabima/i.test(s)) {
-    const isLastBusinessDay = /son\s*[iı][sş]\s*g[uü]n[uü]/i.test(s);
-    const dayMatch = s.match(/her\s*ay[iı]n\s*(\d{1,2})/i);
-    const salaryAmtMatch = s.match(
-      /maas[iı]m\s*([\d.,]+(?:\s*bin)?)\s*(?:tl|lira|₺)?/i,
+const productRequest =
+  /\b(?:al(?:mam|mamiz|mak)? (?:lazim|gerek)|almaliy|alinacak|alacag(?:im|iz)|alalim|lazim|gerek(?:iyor|li)?|siparis|ekle|yaz)\b|\balmaliyi[mz]\b|\balmay[iı] unutma|\b(?:listeye|listeme|alisverise|alisveris listesine)\b|\bal[.!]?$/;
+const productPatterns = [
+  /\b(?:lutfen|bugun|yarin|bir de|ayrica|eve|evde|ev icin|bana|bize)\b/,
+  /\b(?:marketten|markete|market(?=\s)|bakkaldan|manavdan|kasaptan|pazardan|firindan|migros'?tan)\b/,
+  /\b(?:alisveris(?:e)? ?(?:list(?:esine|eme|emize|esi|em)|icin)?|listeye|listeme|listemize)\b/,
+  /\b(?:da |de )?(?:almam|almamiz|almak) (?:lazim|gerek\w*|istiyorum)/,
+  /\b(?:da |de )?(?:almaliyi[mz]|alinacak(?:lar)?|alacag(?:im|iz)|alalim|almayi unutma\w*|alir misin)\b/,
+  /\b(?:da |de )?(?:ekle(?:r misin|yelim|yiver)?|yaz(?:ar misin)?|koy|at|siparis (?:et|ver)\w*)\b/,
+  /\b(?:lazim|gerek(?:iyor|li|ecek)?|istiyorum|kalmadi|bitmis|bitti|tukendi|azaldi|azaliyor|bitiyor|bitmek uzere|az kaldi|almisim)\b/,
+  /\bal(?=[.!]?\s*(?:$|[,;]|ve ))/,
+];
+const staples =
+  'süt|yumurta|ekmek|deterjan|kahve|pirinç|makarna|peynir|yoğurt|su|çay|şeker|tuz|un|yağ|domates|salatalık|patates|soğan|zeytin|bal|tavuk|kıyma|muz|elma'
+    .split('|')
+    .map(normalize);
+function products(raw: string): QuickProduct[] {
+  const p = new Phrase(raw.replace(/[.!?]+\s*$/, ''));
+  for (const pattern of productPatterns) while (p.take(pattern));
+  const parts = p.text
+    .split(/\s*[,;\n]\s*|\s+(?:ve|ile|bir de)\s+/i)
+    .flatMap((chunk) => {
+      const list = chunk.trim().split(/\s+/);
+      // "süt yumurta ekmek" gibi noktalamasız listeler.
+      return list.length > 1 &&
+        list.every((w) => staples.includes(normalize(w)))
+        ? list
+        : [chunk];
+    });
+  return parts
+    .map((part) => parseProduct(tidy(part)))
+    .filter((x) => x.title && x.title.length <= 100);
+}
+const shopping: Rule = (c) => {
+  if (
+    !productRequest.test(c.s) ||
+    amountOf(c) ||
+    /\b(?:fatura|abonelik|gelir|gider|borc|butce|hedef|maas|kira|gorev|hatirlat)/.test(
+      c.s,
+    ) ||
+    /[-−]\s*\d/.test(c.s)
+  )
+    return undefined;
+  const p = c.phrase.clone();
+  takeWhen(p, c.base, { now: c.now });
+  const goods = products(p.text);
+  if (!goods.length || goods.some((g) => g.title.split(' ').length > 5))
+    return undefined;
+  return addToList(c, goods);
+};
+function addToList(c: Scene, goods: QuickProduct[]): Plan {
+  const operations = addProducts(c.state, goods);
+  const waiting = new Set(
+    c.items
+      .filter((i) => i.kind === 'shopping' && !i.done)
+      .map((i) => normalize(i.title)),
+  );
+  const added = goods.filter(
+    (g) => g.counted || !waiting.has(normalize(g.title)),
+  );
+  return reply(
+    c,
+    operations.length
+      ? `${[...new Set(added.map((g) => g.title))].join(', ')} alışveriş listesine eklenecek.`
+      : goods.length > 1
+        ? 'Hepsi zaten alışveriş listende.'
+        : `${goods[0].title} zaten alışveriş listende.`,
+    operations,
+    { lastProduct: goods.at(-1)?.title, topic: 'shopping' },
+  );
+}
+const listExtras: Rule = (c) => {
+  if (/listeye de ekle/.test(c.s) && c.context.lastProduct)
+    return addToList(c, [
+      {
+        title: c.context.lastProduct,
+        quantity: 1,
+        unit: 'adet',
+        counted: false,
+      },
+    ]);
+  if (
+    /(?:gecen sefer|gecen alisveris|son aldigim).*(?:tekrar|ekle)/.test(c.s)
+  ) {
+    const seen = new Map<string, Item>();
+    for (const item of c.items)
+      if (item.kind === 'shopping' && item.done)
+        seen.set(normalize(item.title), item);
+    const operations = addProducts(
+      c.state,
+      [...seen.values()].map((i) => ({
+        title: i.title,
+        quantity: i.quantity ?? 1,
+        unit: i.unit || 'adet',
+      })),
     );
-    const salaryAmt = salaryAmtMatch
-      ? parseAmountValue(salaryAmtMatch[1])
+    return reply(
+      c,
+      operations.length
+        ? `${operations.length} ürün yeniden listeye eklenecek.`
+        : 'Yeniden eklenecek ürün yok.',
+      operations,
+    );
+  }
+  if (
+    /(?:evde|stok|ihtiyac|eksik|bitmek|biten|azalan).*(?:liste|alisveris).*(?:ekle|yaz)/.test(
+      c.s,
+    )
+  ) {
+    const low = c.items.filter(
+      (i) =>
+        i.kind === 'stock' &&
+        (i.status === 'low' || i.status === 'out' || i.quantity === 0),
+    );
+    const operations = addProducts(
+      c.state,
+      low.map((i) => ({ title: i.title, quantity: 1, unit: i.unit || 'adet' })),
+    );
+    return reply(
+      c,
+      operations.length
+        ? `${operations
+            .map((o) => (o.type === 'create' ? o.item.title : ''))
+            .join(', ')} alışveriş listesine eklenecek.`
+        : 'Eksik görünen ürün yok ya da hepsi zaten listede.',
+      operations,
+    );
+  }
+  return undefined;
+};
+/** "Yarın markete gideceğim. Süt, ekmek ekle, 7'ye hatırlatma koy." */
+const trip: Rule = (c) => {
+  if (!/\bmarkete gidece/.test(c.s) || !/\bekle\b/.test(c.s)) return undefined;
+  const p = c.phrase.clone();
+  const when = takeWhen(p, c.base, { now: c.now });
+  const listed = p.text.match(
+    /(?:gideceğim|gideceğiz)[.,!]?\s*(.*?)\s+ekle/i,
+  )?.[1];
+  if (!listed) return unsure(c, 'Alınacak ürünleri de söyle.');
+  const goods = products(listed);
+  const time = when.time || '19:00';
+  return reply(
+    c,
+    `${goods.length} ürün listeye, market alışverişi ${dayText(when.date || c.base, c.base, time)} için eklenecek.`,
+    [
+      ...addProducts(c.state, goods),
+      create({
+        kind: 'task',
+        title: 'Market alışverişi',
+        date: when.date || c.base,
+        time,
+        category: 'Ev',
+        reminder: 0,
+        priority: 'normal',
+      }),
+    ],
+    { lastProduct: goods.at(-1)?.title, topic: 'plan' },
+  );
+};
+const bought: Rule = (c) => {
+  if (
+    !/\b(?:aldi[mk]|alindi|sepete (?:attim|koydum))\b/.test(c.s) ||
+    amountOf(c)
+  )
+    return undefined;
+  const open = c.items.filter((i) => i.kind === 'shopping' && !i.done);
+  const all = /hepsini|her seyi|tumunu/.test(c.s) ? open : findAll(c.s, open);
+  if (!all.length) return undefined;
+  const operations = all.flatMap((item): Operation[] => {
+    const stock = c.items.find(
+      (i) => i.kind === 'stock' && normalize(i.title) === normalize(item.title),
+    );
+    return [
+      { type: 'complete', id: item.id },
+      ...(stock
+        ? [
+            update(stock.id, {
+              quantity: (stock.quantity || 0) + (item.quantity || 1),
+              status: 'available',
+            }),
+          ]
+        : []),
+    ];
+  });
+  return reply(
+    c,
+    `${all.map((i) => i.title).join(', ')} alındı olarak işaretlenecek.`,
+    operations.slice(0, 100),
+    { lastId: all[0].id, lastProduct: all.at(-1)!.title },
+  );
+};
+const stock: Rule = (c) => {
+  if (amountOf(c)) return undefined;
+  const all = c.items.filter((i) => i.kind === 'stock');
+  const out = /\b(?:bitti|bitmis|kalmadi|kalmamis|tukendi)\b/.test(c.s);
+  const low =
+    /\b(?:azaldi|azaliyor|bitiyor|bitmek uzere|az kaldi|bitecek)\b/.test(c.s);
+  if (out || low) {
+    const goods = products(c.raw).filter((g) => g.title.split(' ').length < 5);
+    if (!goods.length) return unsure(c, 'Hangi ürünün bittiğini söyle.');
+    const operations: Operation[] = goods.map((good) => {
+      const found = all.find(
+        (i) => normalize(i.title) === normalize(good.title),
+      );
+      const changes = out ? { quantity: 0, status: 'out' } : { status: 'low' };
+      return found
+        ? update(found.id, changes)
+        : create({
+            kind: 'stock',
+            title: good.title,
+            category: /deterjan|temiz|sabun|cop poset/.test(
+              normalize(good.title),
+            )
+              ? 'Temizlik'
+              : 'Mutfak',
+            quantity: out ? 0 : 1,
+            unit: 'adet',
+            status: changes.status,
+            date: undefined,
+          });
+    });
+    if (out) operations.push(...addProducts(c.state, goods));
+    const names = goods.map((g) => g.title).join(', ');
+    return reply(
+      c,
+      out
+        ? `${names} bitti olarak işaretlenecek, alışveriş listesine eklenecek.`
+        : `${names} azalıyor olarak işaretlenecek.`,
+      operations,
+      { lastProduct: goods.at(-1)!.title },
+    );
+  }
+  if (!/\bstok|\bevde .*(?:var|kaldi)\b/.test(c.s)) return undefined;
+  const p = c.phrase.clone();
+  p.take(
+    /\b(?:evde|stok(?:ta|ga|u|lar\w*)?|guncelle|var|kaldi|olarak|yap|toplam)\b/,
+  );
+  while (
+    p.take(
+      /\b(?:evde|stok(?:ta|ga|u|lar\w*)?|guncelle|var|kaldi|olarak|yap|toplam)\b/,
+    )
+  );
+  const [good] = parseQuickProducts(tidy(p.text));
+  if (!good?.counted)
+    return unsure(c, 'Miktarını da söyle: “Evde 3 kg pirinç var”.');
+  const { item } = findItem(good.title, all, c.context);
+  const status =
+    good.quantity <= 0 ? 'out' : good.quantity === 1 ? 'low' : 'available';
+  return reply(
+    c,
+    `Evdeki ${lower(item?.title || good.title)} ${number(good.quantity)} ${good.unit} olarak güncellenecek.`,
+    [
+      item
+        ? update(item.id, { quantity: good.quantity, unit: good.unit, status })
+        : create({
+            kind: 'stock',
+            title: good.title,
+            quantity: good.quantity,
+            unit: good.unit,
+            status: 'available',
+            category: 'Mutfak',
+            date: undefined,
+          }),
+    ],
+    { lastId: item?.id, lastProduct: item?.title || good.title },
+  );
+};
+
+// ——— Araç, hedef, alışkanlık ———
+
+const mileage = (c: Scene) => {
+  const m = c.s.match(
+    /(?:kilometre\w*|km)\s*(?:oldu |su an |:)?\s*(\d[\d.]*)|(\d[\d.]*)(?:\s*(bin))?\s*(?:kilometre|km)(?:'?\w*)?/,
+  );
+  if (!m) return undefined;
+  const value = Number((m[1] || m[2]).replace(/\./g, '')) * (m[3] ? 1000 : 1);
+  return value > 0 ? value : undefined;
+};
+const findVehicle = (c: Scene) => {
+  const list = c.items.filter((i) => i.kind === 'vehicle');
+  return (
+    findItem(c.s, list, c.context).item ||
+    (list.length === 1 ? list[0] : undefined)
+  );
+};
+const vehicle: Rule = (c) => {
+  const km = mileage(c);
+  if (!km || amountOf(c) || /\b(?:kostum|yurudum|kosu|hedef)/.test(c.s))
+    return undefined;
+  if (
+    !/\b(?:araba|arac|kilometre|oto)/.test(c.s) &&
+    !findItem(
+      c.s,
+      c.items.filter((i) => i.kind === 'vehicle'),
+      {},
+    ).item
+  )
+    return undefined;
+  const item = findVehicle(c);
+  if (!item)
+    return unsure(
+      c,
+      'Önce Ev bölümünden aracını ekle ya da hangi araç olduğunu söyle.',
+    );
+  if (km < (item.mileage || 0))
+    return unsure(
+      c,
+      `${item.title} kaydında ${number(item.mileage)} km yazıyor, yeni değer bundan düşük olamaz.`,
+    );
+  return reply(
+    c,
+    `${item.title} kilometresi ${number(km)} olarak güncellenecek.`,
+    [update(item.id, { mileage: km })],
+    { lastId: item.id },
+  );
+};
+
+const goal: Rule = (c) => {
+  if (!/\b(?:hede[fv]|birik)/.test(c.s)) return undefined;
+  const p = c.phrase.clone();
+  const amount = takeAmount(p);
+  const goals = c.items.filter((i) => i.kind === 'goal');
+  const unit = p.match(/(\d+)\s*(kitap|gun|km|sayfa|kilo|kez|saat|adet|film)?/);
+  if (/ekle|biriktirdim|koydum|attim|ilerle/.test(c.s)) {
+    const { item, candidates } = findItem(
+      c.s.replace(/\b(?:hede[fv]|birik)\w*/g, ' '),
+      goals,
+      c.context,
+    );
+    const target =
+      item ||
+      (goals.length === 1 && !/hedef ekle/.test(c.s) ? goals[0] : undefined);
+    const value = amount || (target?.unit !== 'TL' && Number(unit?.[1])) || 0;
+    if (target && value && !!amount === (target.unit === 'TL'))
+      return reply(
+        c,
+        `${target.title} hedefine ${amount ? money(amount) : `${value} ${target.unit || ''}`.trim()} eklenecek.`,
+        [{ type: 'contribute', id: target.id, amount: value }],
+        { lastId: target.id },
+      );
+    if (/biriktirdim|hedefine|hedefime/.test(c.s))
+      return unsure(
+        c,
+        candidates.length
+          ? whichOne(candidates)
+          : 'Bu hedefi bulamadım. Hedefin adını kayıttaki gibi söyle.',
+      );
+  }
+  if (!amount && !unit)
+    return unsure(
+      c,
+      'Hedefin adını ve miktarını söyle: “Tatil için 30.000 lira biriktirmek istiyorum”.',
+    );
+  const when = takeWhen(p, c.base, { now: c.now });
+  if (!amount && unit)
+    p.take(/(\d+)\s*(?:kitap|gun|km|sayfa|kilo|kez|saat|adet|film)?/);
+  for (const pattern of [
+    /\b(?:biriktirmek|biriktirmeyi|biriktirecegim|biriktir)\w*/,
+    /\b(?:birikim\w*|hedefi\w*|hedef\w*)\b/,
+    /\b(?:istiyorum|ekle|olustur|koy|kadar|icin|okumak|okuma|yeni|var|yilda|ayda)\b/,
+  ])
+    while (p.take(pattern));
+  const title =
+    tidy(p.text) ||
+    (amount ? 'Birikim' : `${unit![1]} ${unit![2] || ''}`.trim());
+  return reply(
+    c,
+    `${title} hedefi, ${amount ? money(amount) : `${unit![1]} ${unit![2] || ''}`.trim()}, oluşturulacak.`,
+    [
+      create({
+        kind: 'goal',
+        title,
+        target: amount || Number(unit![1]),
+        unit: amount ? 'TL' : unit![2] || 'adet',
+        current: 0,
+        category: amount ? 'Birikim' : 'Kişisel',
+        date: when.date,
+      }),
+    ],
+    { topic: 'plan' },
+  );
+};
+
+const habit: Rule = (c) => {
+  if (
+    !/\baliskanli/.test(c.s) &&
+    !/\bhaftada (?:\d|bir|iki|uc|dort|bes|alti) (?:gun|kez|kere|defa)/.test(c.s)
+  )
+    return undefined;
+  const p = c.phrase.clone();
+  const weekly = p.take(
+    /\bhaftada (\d|bir|iki|uc|dort|bes|alti) (?:gun|kez|kere|defa)\b/,
+  );
+  const count = weekly
+    ? Number(
+        { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6 }[weekly[1]] ??
+          weekly[1],
+      )
+    : p.take(/\bher gun\b/)
+      ? 7
       : undefined;
-
-    const [yearStr, monthStr] = base.split('-');
-    let salaryDate = base;
-    if (isLastBusinessDay) {
-      salaryDate = lastBusinessDayOfMonth(Number(yearStr), Number(monthStr));
-    } else if (dayMatch) {
-      salaryDate = `${base.slice(0, 8)}${dayMatch[1].padStart(2, '0')}`;
-    }
-
-    if (salaryAmt) {
-      const existing = state.items.find(
-        (i) =>
-          i.kind === 'income' &&
-          normalize(i.title).includes('maas') &&
-          i.repeat === 'monthly',
-      );
-      if (existing) {
-        ops.push({
-          type: 'update',
-          id: existing.id,
-          changes: { amount: salaryAmt, date: salaryDate },
-        });
-      } else {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'income',
-            title: 'Maaş',
-            amount: salaryAmt,
-            date: salaryDate,
-            repeat: 'monthly',
-            category: 'Maaş',
-          },
-        });
-      }
-      explanations.push(`Maaş: ${money(salaryAmt)} (aylık düzenli gelir)`);
-    } else {
-      const existing = state.items.find(
-        (i) =>
-          (i.kind === 'event' || i.kind === 'task') &&
-          normalize(i.title).includes('maas'),
-      );
-      if (existing) {
-        ops.push({
-          type: 'update',
-          id: existing.id,
-          changes: { date: salaryDate, repeat: 'monthly' },
-        });
-      } else {
-        ops.push({
-          type: 'create',
-          item: {
-            kind: 'event',
-            title: 'Maaş günü',
-            date: salaryDate,
-            repeat: 'monthly',
-            category: 'Maaş',
-            reminder: 1440,
-          },
-        });
-      }
-      explanations.push(
-        `Maaş günü hatırlatması: ${salaryDate} (${isLastBusinessDay ? 'ayın son iş günü' : 'aylık'})`,
-      );
-    }
-  }
-
-  // 4. Bills (Faturalar)
-  for (const bill of billKeywords) {
-    const billMatch = s.match(
-      new RegExp(
-        `${bill.pattern.source}\\s*[:=-]?\\s*([\\d.,]+(?:\\s*bin)?)\\s*(?:tl|lira|₺)?`,
-        'i',
-      ),
+  for (const pattern of [
+    /\b(?:yeni )?aliskanli\w*(?: (?:ekle|olustur|olarak|haline|edin|yap|getir|kazan|takip)\w*)*/,
+    /\b(?:ekle|olustur|takip et|istiyorum|edinmek|getirmek|baslat)\w*/,
+  ])
+    while (p.take(pattern));
+  const said = plainVerb(tidy(p.text));
+  const title = /aliskanlik (?:olarak|haline|yap)/.test(c.s)
+    ? plainObject(said)
+    : said;
+  if (!title || title.length > 80)
+    return unsure(
+      c,
+      'Alışkanlığın adını söyle: “Kitap okumayı alışkanlık olarak ekle”.',
     );
-    if (billMatch) {
-      const matchIdx = billMatch.index ?? 0;
-      if (isConsumed(matchIdx, matchIdx + billMatch[0].length)) continue;
-      const amt = parseAmountValue(billMatch[1]);
-      if (amt) {
-        const existing = state.items.find(
-          (i) =>
-            ['bill', 'subscription'].includes(i.kind) &&
-            !i.done &&
-            normalize(i.title).includes(normalize(bill.title)),
-        );
-        if (existing) {
-          ops.push({
-            type: 'update',
-            id: existing.id,
-            changes: { amount: amt },
-          });
-        } else {
-          ops.push({
-            type: 'create',
-            item: {
-              kind: bill.category === 'Abonelik' ? 'subscription' : 'bill',
-              title: bill.title,
-              amount: amt,
-              category: bill.category,
-              repeat: 'monthly',
-              date: base,
-              reminder: 1440,
-            },
-          });
-        }
-        explanations.push(`${bill.title}: ${money(amt)}`);
-        markConsumed(matchIdx, matchIdx + billMatch[0].length);
-      }
+  return reply(
+    c,
+    `${title} alışkanlığı${count ? `, haftada ${count} gün,` : ''} oluşturulacak.`,
+    [
+      create({
+        kind: 'habit',
+        title,
+        date: undefined,
+        ...(count ? { target: count, unit: 'gün' } : {}),
+      }),
+    ],
+    { topic: 'plan' },
+  );
+};
+
+// ——— Gelir, gider, fatura ———
+
+const pastPay =
+  /\b(?:odedi[mk]|verdi[mk]|yatirdi[mk]|harcadi[mk]|harcama|gitti|tuttu)\b/;
+const subscription: Rule = (c) => {
+  if (!/\babone/.test(c.s)) return undefined;
+  const p = c.phrase.clone();
+  const amount = takeAmount(p);
+  if (!amount) return undefined;
+  const yearly = /\b(?:yillik|yilda|senelik)/.test(c.s);
+  const when = takeWhen(p, c.base, { now: c.now });
+  while (
+    p.take(
+      /\b(?:abone\w*|aylik|yillik|senelik|ayda|yilda|icin|ekle|oldum|var|basladi|yeni)\b/,
+    )
+  );
+  const title = tidy(p.text) || 'Abonelik';
+  const found = c.items.find(
+    (i) =>
+      i.kind === 'subscription' &&
+      !i.done &&
+      normalize(i.title) === normalize(title),
+  );
+  return reply(
+    c,
+    found
+      ? `${found.title} aboneliği ${money(amount)} olarak güncellenecek.`
+      : `${title} aboneliği, ${yearly ? 'yılda' : 'ayda'} ${money(amount)}, kaydedilecek.`,
+    [
+      found
+        ? update(found.id, { amount })
+        : create({
+            kind: 'subscription',
+            title,
+            amount,
+            date: when.date || c.base,
+            repeat: yearly ? 'yearly' : 'monthly',
+            category: 'Abonelik',
+            reminder: 1440,
+          }),
+    ],
+    { topic: 'finance' },
+  );
+};
+const bill: Rule = (c) => {
+  const p = c.phrase.clone();
+  const named = /\b(?:fatura|taksit|aidat|kira(?!z)|kredi(?! kart))/.test(c.s);
+  const future =
+    /\b(?:odeyece[gk]|yatiraca[gk]|odenecek|odemem (?:lazim|gerek)|son odeme|vadesi|geldi)/.test(
+      c.s,
+    );
+  if (!named && !future) return undefined;
+  const amount = takeAmount(p);
+  if (!amount || (pastPay.test(c.s) && !/geldi|odeyece/.test(c.s)))
+    return undefined;
+  if (/\bgelir/.test(c.s)) return undefined;
+  const parts = p.take(/\b(\d{1,2})\s*(?:ay(?:lik)? )?taksit\w*/);
+  const when = takeWhen(p, c.base, { now: c.now });
+  const isBill = /\bfatura/.test(c.s);
+  for (const pattern of [
+    /\b(?:fatura\w*|taksit\w*|odeme\w*|son|gunu|tarihi|vadesi)\b/,
+    /\b(?:geldi|gelmis|odeyece\w*|yatiraca\w*|odenecek|lazim|gerek\w*|ekle|var|kaydet|tuttu|bu ay|olarak)\b/,
+  ])
+    while (p.take(pattern));
+  let title = tidy(p.text).replace(/['’]\S*$/, '');
+  if (isBill) title = title ? `${title} faturası` : 'Fatura';
+  else if (parts) title = title ? `${title} taksiti` : 'Taksit';
+  else if (/^kira(?:m|si)?$/.test(normalize(title))) title = 'Kira';
+  if (!title) return undefined;
+  const found = c.items.find(
+    (i) =>
+      i.kind === 'bill' && !i.done && normalize(i.title) === normalize(title),
+  );
+  const monthly =
+    when.repeat ||
+    (parts || /\b(?:kira|aidat|kredi)/.test(c.s) ? 'monthly' : 'none');
+  if (found)
+    return reply(
+      c,
+      `${found.title} ${money(amount)}${when.date ? `, ${dayText(when.date, c.base)}` : ''} olarak güncellenecek.`,
+      [update(found.id, { amount, ...(when.date ? { date: when.date } : {}) })],
+      { lastId: found.id, topic: 'finance' },
+    );
+  return reply(
+    c,
+    `${title}, ${money(amount)}${parts ? `, ${parts[1]} taksit` : ''}, ${dayText(when.date || c.base, c.base)} için kaydedilecek.`,
+    [
+      create({
+        kind: 'bill',
+        title,
+        amount,
+        date: when.date || c.base,
+        category: /\b(?:kira|aidat)/.test(c.s) ? 'Ev' : 'Faturalar',
+        reminder: 1440,
+        repeat: monthly,
+        ...(parts ? { installmentCount: Number(parts[1]) } : {}),
+      }),
+    ],
+    { topic: 'finance' },
+  );
+};
+const income: Rule = (c) => {
+  if (
+    !/\b(?:gelir|maas|kazandi[mk]|yatti|prim|ikramiye|sattim|iade)/.test(c.s) &&
+    !/\b(?:hesabima|bana) .*(?:geldi|gonderdi|yolladi)\b/.test(c.s)
+  )
+    return undefined;
+  const p = c.phrase.clone();
+  const amount = takeAmount(p);
+  if (!amount) return undefined;
+  const account = takeAccount(p, c.items);
+  const when = takeWhen(p, c.base, { past: true, now: c.now });
+  while (
+    p.take(
+      /\b(?:gelir\w*|kazandi[mk]|yatti|geldi|aldi[mk]|hesabima|ekle|kaydet|var|oldu|gonderdi|yolladi|elde ettim|bana|sattim)\b/,
+    )
+  );
+  const salary = /\bmaas/.test(c.s);
+  const rent = /\bkira/.test(c.s);
+  const title = salary
+    ? 'Maaş'
+    : rent
+      ? 'Kira geliri'
+      : plainObject(tidy(p.text).replace(/['’]?[dt]en$/i, '')).slice(0, 80) ||
+        'Gelir';
+  return reply(
+    c,
+    `${title === 'Gelir' ? '' : `${title}, `}${money(amount)} gelir${when.date && when.date !== c.base ? ` (${dayText(when.date, c.base)})` : ''} kaydedilecek.`,
+    [
+      create({
+        kind: 'income',
+        title,
+        amount,
+        date: when.date || c.base,
+        category: salary
+          ? 'Maaş'
+          : rent
+            ? 'Kira'
+            : /\bsattim/.test(c.s)
+              ? 'Satış'
+              : 'Ek gelir',
+        ...(when.repeat ? { repeat: when.repeat } : {}),
+        ...(account ? { accountId: account.id } : {}),
+      }),
+    ],
+    { topic: 'finance' },
+  );
+};
+
+const spendVerb =
+  /\b(?:harca\w*|verdi[mk]|odedi[mk]|yedi[mk]|icti[mk]|aldi[mk]|alisveris\w*|yapti[mk]|gider\w*|gitti|tuttu|yatirdi[mk]|bayildi[mk]|odeme\w*|masraf\w*|doldurdu[mk]|biraktim)\b/;
+/** "Eski telefonu" → "Eski telefon", "arabayı" → "araba". */
+function plainObject(title: string) {
+  if (title.length < 6) return title;
+  return title
+    .replace(/(?<=[aeıioöuü])y[ıiuü]$/i, '')
+    .replace(/(?<=[^aeıioöuüy\s])[ıiuü]$/i, '');
+}
+/** "Ayakkabıcıya" → "Ayakkabıcı"; yalnızca "…e verdim" kalıbında. */
+const plainPlace = (title: string) => {
+  const quoted = title.match(/^(.+?)['’](?:y?[ae]|[dt][ae]n?)$/i);
+  if (quoted) return quoted[1];
+  const stripped = title
+    .replace(/([ıiuü])n[ae]$/i, '$1')
+    .replace(/(?<=[aeıioöuü])y[ae]$/i, '')
+    .replace(/(?<=[a-zçğıöşü]{4}[^aeıioöuü\s])[ae]$/i, '');
+  return stripped.replace(/ğ$/, 'k').replace(/b$/, 'p');
+};
+const expense: Rule = (c) => {
+  const p = c.phrase.clone();
+  const verb = spendVerb.test(c.s);
+  let amount = takeAmount(p);
+  if (
+    !amount &&
+    verb &&
+    !/\b(?:adet|kilo|kg|litre|paket|km|saat|gun|kitap)\b/.test(c.s)
+  ) {
+    // "Markete 350 verdim": tek sayı varsa liradır.
+    const bare = [...p.plain.matchAll(/(?<![\d.,'])\d[\d.,]*(?![\d'])/g)];
+    if (
+      bare.length === 1 &&
+      /\b(?:harca|verdi|odedi|tuttu|gitti|yatirdi)/.test(c.s)
+    ) {
+      amount = toKurus(bare[0][0]);
+      if (amount) p.take(/(?<![\d.,'])\d[\d.,]*(?![\d'])/);
     }
   }
+  if (!amount) return undefined;
+  const account = takeAccount(p, c.items);
+  if (!account)
+    p.take(
+      /\b(?:nakit|kredi karti(?:yla|mla|mdan)?|kartla|banka karti(?:yla|mla)?)\b/,
+    );
+  const km = mileage(c);
+  const when = takeWhen(p, c.base, { past: true, now: c.now });
+  if (when.date && when.date > c.base && verb)
+    return unsure(
+      c,
+      'Gelecek bir güne gider yazamam. Ödeme planıysa “fatura” veya “ödeyeceğim” diye söyle.',
+    );
+  const about = /\b(?:araba|arac|otomobil)/.test(c.s);
+  if (/\b(?:yakit|benzin|motorin|mazot|lpg)/.test(c.s))
+    p.take(/\b(?:araba|arac)\w*/);
+  const known = spendingMatch(
+    p.plain.replace(/\bmarket alisveris\w*/, 'market'),
+  );
+  if (!verb && !known && p.plain.trim().split(/\s+/).length > 4)
+    return undefined;
+  const dative = /\b(?:verdi|odedi|harca|gitti|yatirdi|biraktim)/.test(c.s);
+  while (p.take(spendVerb));
+  while (
+    p.take(
+      /\b(?:toplam|tutarinda|kadar|icin|ekle|kaydet|yaz|para|disarida|bir seyler|olarak|kilometre\w*|km|birlikte)\b/,
+    )
+  );
+  if (km) p.take(/\d[\d.]*/);
+  let title = tidy(p.text.replace(/\s*[,;].*$/, (rest) => (km ? '' : rest)));
+  const size = title.split(' ').filter(Boolean).length;
+  const place =
+    known && known.word.length > 2
+      ? known.word.charAt(0).toLocaleUpperCase('tr-TR') + known.word.slice(1)
+      : '';
+  if (!title || (size <= 2 && place && spendingMatch(title))) {
+    const last = title.split(' ').slice(0, -1).join(' ');
+    const lead = spendingMatch(last) || !last ? '' : `${last} `;
+    title = place ? tidy(lead + (lead ? lower(place) : place)) : title;
+  } else if (dative) title = plainPlace(title);
+  const category = known?.category || (about ? 'Ulaşım' : 'Diğer');
+  if (/^(?:yedim|yedik)$/i.test(title)) title = 'Yemek';
+  const item: Create['item'] = {
+    kind: 'expense',
+    title: title.slice(0, 120) || (category === 'Diğer' ? 'Gider' : category),
+    amount,
+    category,
+    date: when.date || c.base,
+    ...(account ? { accountId: account.id } : {}),
+  };
+  const operations = [create(item)];
+  const car =
+    category === 'Yakıt' ||
+    /\b(?:araba|arac|otomobil|lastik|muayene)/.test(c.s) ||
+    km
+      ? findVehicle(c)
+      : undefined;
+  if (car) item.vehicleId = car.id;
+  if (km) {
+    if (!car)
+      return unsure(
+        c,
+        'Kilometreyi yazabilmem için önce Ev bölümünden aracını ekle ya da hangi araç olduğunu söyle.',
+      );
+    if (km < (car.mileage || 0))
+      return unsure(
+        c,
+        `${car.title} kaydında ${number(car.mileage)} km yazıyor, yeni değer bundan düşük olamaz.`,
+      );
+    operations.push(update(car.id, { mileage: km }));
+  }
+  return reply(
+    c,
+    `${item.title === 'Gider' ? '' : `${item.title}, `}${money(amount)} gider${when.date && when.date !== c.base ? ` (${dayText(when.date, c.base)})` : ''} kaydedilecek.`,
+    operations,
+    { topic: 'finance' },
+  );
+};
+/** "Markete 350, yemeğe 200 lira verdim": her biri ayrı gider. */
+const expenses: Rule = (c) => {
+  if (!/\b(?:verdi[mk]|harcadi[mk]|odedi[mk])\b/.test(c.s)) return undefined;
+  const parts = c.phrase.text.split(/\s*,\s*(?!\d)|\s+ve\s+/i);
+  if (parts.length < 2 || !parts.every((p) => /\d/.test(p))) return undefined;
+  const p = c.phrase.clone();
+  const day = takeWhen(p, c.base, { past: true, now: c.now }).date;
+  const plans = parts.map((part) => {
+    const text = /(?:TL|lira|₺)/i.test(part)
+      ? part
+      : part.replace(/(\d[\d.,]*)/, '$1 lira');
+    return expense(makeScene(`${text.replace(/[.!]+$/, '')} harcadım`, c));
+  });
+  if (plans.some((x) => !x?.operations.length)) return undefined;
+  const operations = plans.flatMap((x) => x!.operations);
+  for (const o of operations) if (o.type === 'create' && day) o.item.date = day;
+  const total = operations.reduce(
+    (s, o) => s + (o.type === 'create' ? o.item.amount || 0 : 0),
+    0,
+  );
+  return reply(
+    c,
+    `${operations.length} gider, toplam ${money(total)}, kaydedilecek.`,
+    operations,
+    { topic: 'finance' },
+  );
+};
 
-  const hasAccount = ops.some(
-    (o) =>
-      (o.type === 'create' && o.item.kind === 'account') ||
-      (o.type === 'update' &&
-        state.items.find((i) => i.id === o.id)?.kind === 'account'),
+const needsAmount: Rule = (c) =>
+  /\b(?:fatura|abonelik|gelir|gider|borc|harcadim|butce|hedef|maas)/.test(c.s)
+    ? unsure(
+        c,
+        'Bunun için tutarı da söyle. Örneğin “Markete 350 lira verdim” veya “Elektrik faturası 1.350 lira, ayın 15’inde”.',
+      )
+    : undefined;
+
+const rules: Rule[] = [
+  note,
+  trip,
+  settings,
+  correction,
+  listExtras,
+  remove,
+  pay,
+  vehicle,
+  debt,
+  transfer,
+  goal,
+  habit,
+  subscription,
+  bill,
+  income,
+  expenses,
+  expense,
+  bought,
+  reschedule,
+  complete,
+  stock,
+  plan,
+  shopping,
+  needsAmount,
+];
+
+function makeScene(
+  raw: string,
+  from: Omit<Scene, 'raw' | 'phrase' | 's'>,
+): Scene {
+  const phrase = new Phrase(clearAmounts(raw));
+  return { ...from, raw, phrase, s: phrase.plain };
+}
+function interpret(c: Scene): Plan | undefined {
+  const question = isQuestion(c.s);
+  if (question && !/\b(?:hatirlat|not al)\b/.test(c.s)) {
+    const plan = answerQuestion(c);
+    if (plan) return plan;
+  }
+  let doubt: Plan | undefined;
+  for (const rule of rules) {
+    const plan = rule(c);
+    if (plan?.recognized) return plan;
+    doubt ||= plan;
+  }
+  return doubt || answerQuestion(c);
+}
+
+const wholePurchase = (c: Scene) =>
+  parsePurchaseFlow(
+    c.phrase.text,
+    c.s,
+    c.state,
+    c.context,
+    c.base,
+    takeWhen(c.phrase.clone(), c.base, { past: true }).date,
   );
 
-  if (ops.length === 0) return undefined;
-  if (!hasAccount && ops.length < 2) return undefined;
-
-  const reply = `Finansal durumun ayrıştırıldı:\n${explanations.map((e) => '• ' + e).join('\n')}\nİşlemler onay bekliyor.`;
-
+const intentWords =
+  '(?:lazim|gerek\\w*|var|bitti|kalmadi|azaldi|ekle|yaz|hatirlat\\w*|harcadi[mk]|verdi[mk]|odedi[mk]|aldi[mk]|yedi[mk]|icti[mk]|yatti|kazandi[mk]|sattim|sil|iptal(?: et)?|tamamla|bitirdi[mk]|yapti[mk]|okudum|not al|ertele|tasi|geldi|tuttu|gitti|al|ara|[a-z]+[ae]c[ae]g[iu][mz]|borclu(?:yum)?)';
+const intent = new RegExp(`\\b${intentWords}\\b|\\d\\s*(?:tl|lira|₺)`);
+/** Parça kendi başına bir istek mi, yoksa öncekinin devamı mı? */
+function standsAlone(fragment: string, c: Scene): boolean {
+  const scene = makeScene(fragment, c);
+  if (!intent.test(scene.s)) return false;
+  if (takeAmount(scene.phrase.clone())) return true;
+  // "ayın 15'inde ödeyeceğim": günü ve fiili çıkınca söz kalmıyorsa devamdır.
+  const p = scene.phrase.clone();
+  takeWhen(p, c.base, { now: c.now });
+  while (p.take(new RegExp(`\\b${intentWords}\\b`)));
+  return tidy(p.text).length > 1;
+}
+/**
+ * Türkçede fiil sonda olduğundan, fiilsiz parçalar bir sonrakine eklenir:
+ * "kuaför var, peynir ve zeytin lazım" → ["kuaför var", "peynir ve zeytin lazım"].
+ */
+function splitRequests(c: Scene): string[] {
+  const parts = c.raw
+    .replace(/[.!\s]+$/, '')
+    .split(
+      /(\s*[.;!\n]\s+|\s*,\s*(?!\d)|\s+(?:ve|bir de|ayrıca|sonra da)\s+)/i,
+    );
+  const requests: string[] = [];
+  let waiting = '';
+  for (let n = 0; n < parts.length; n += 2) {
+    const separator = n ? parts[n - 1] : '';
+    const text = waiting ? waiting + separator + parts[n] : parts[n];
+    if (standsAlone(text, c)) {
+      requests.push(text.trim());
+      waiting = '';
+    } else if (requests.length && intent.test(normalize(parts[n]))) {
+      requests[requests.length - 1] += separator + text;
+      waiting = '';
+    } else waiting = text;
+  }
+  if (waiting && requests.length)
+    requests[requests.length - 1] += `, ${waiting}`;
+  return requests;
+}
+/** Birden çok isteği ayrı ayrı yorumlar; hepsi anlaşılıyorsa birleştirir. */
+function interpretAll(c: Scene): Plan | undefined {
+  const requests = splitRequests(c);
+  if (requests.length < 2 || requests.length > 12) return undefined;
+  const plans = requests.map((request) => {
+    const scene = makeScene(request, c);
+    return isQuestion(scene.s)
+      ? undefined
+      : wholePurchase(scene) || interpret(scene);
+  });
+  // Zaten listede olan ürün gibi işlemsiz ama anlaşılmış parçalar da sayılır.
+  if (
+    !plans.every((x) => x?.recognized) ||
+    !plans.some((x) => x?.operations.length)
+  )
+    return undefined;
   return {
-    reply,
-    operations: ops,
-    context: { ...context, topic: 'finance' },
+    reply: plans.map((x) => x!.reply).join('\n'),
+    operations: plans.flatMap((x) => x!.operations).slice(0, 100),
+    context: Object.assign({}, ...plans.map((x) => x!.context)) as Context,
     recognized: true,
-    draftDetails: {
-      kind: 'financial_setup',
-      status: 'ready',
-    },
   };
 }
 
@@ -925,836 +1468,27 @@ export function parseCommand(
   state: State,
   context: Context = {},
   base = today(),
+  now: Date | undefined = base === today() ? new Date() : undefined,
 ): Plan {
   const text = raw.trim();
-  const s = normalize(text);
-  const answer = (
-    reply: string,
-    operations: Operation[] = [],
-    ctx: Context = context,
-    recognized = true,
-    draftDetails?: DraftDetails,
-  ): Plan => ({
-    reply,
-    operations,
-    context: ctx,
-    recognized,
-    ...(draftDetails ? { draftDetails } : {}),
-  });
+  const shared = { state, items: state.items, context, base, now };
+  const scene = makeScene(text, shared);
   if (!text || text.length > 3000)
-    return answer(
-      'Komutunu 1–3.000 karakter arasında yaz.',
-      [],
-      context,
-      false,
-    );
-  const date = parseDate(text, base);
-  const time = parseTime(text);
-  const amount = parseAmount(text);
-  const items = state.items;
-
-  const purchasePlan = parsePurchaseFlow(text, s, state, context, base, date);
-  if (purchasePlan) return purchasePlan;
-
-  const financialSetupPlan = parseFinancialSetupFlow(
-    text,
-    s,
-    state,
-    context,
-    base,
-  );
-  if (financialSetupPlan) return financialSetupPlan;
-  if (/(?:bugun|sabah).*(?:neler var|ne var|ne yapmam|ozet|brifing)/.test(s))
-    return answer(briefing(state, base), [], { ...context, topic: 'plan' });
-  if (/(?:bugun|aksam).*(?:ne yaptim|neler yaptim|neler tamamladim)/.test(s)) {
-    const done = items.filter(
-      (i) => i.completedAt && today(new Date(i.completedAt)) === base,
-    );
-    const spent = finance(state, base).daily;
-    const habits = items.filter(
-      (i) => i.kind === 'habit' && i.completedDates?.includes(base),
-    );
-    const added = items.filter(
-      (i) => i.kind === 'shopping' && today(new Date(i.createdAt)) === base,
-    );
-    const goals = state.history
-      .filter((h) => !h.undone && today(new Date(h.at)) === base)
-      .flatMap((h) =>
-        h.patches
-          .filter((p) => p.before?.kind === 'goal')
-          .map((p) => p.before!.title),
-      );
-    return answer(
-      `Bugün ${done.filter((i) => i.kind === 'task').length} görev ve ${done.filter((i) => i.kind === 'event').length} randevu tamamladın. ${money(spent)} harcadın. ${added.length} alışveriş ürünü ekledin. ${habits.length} alışkanlığını tamamladın.${goals.length ? ` İlerleme kaydettiğin hedefler: ${[...new Set(goals)].join(', ')}.` : ''}${done.length ? ' Tamamlananlar: ' + done.map((i) => i.title).join(', ') + '.' : ''}`,
-    );
-  }
-  if (
-    /(?:bu hafta|bugun|gunluk).*(?:plan (?:hazirla|yap)|ne yapayim|yapmam gereken|onemli sey|bitirmedigim|yogun olmayan)/.test(
-      s,
+    return unsure(scene, 'Komutunu 1–3.000 karakter arasında yaz.');
+  const planned =
+    trip(scene) ||
+    (isQuestion(scene.s) ? undefined : note(scene)) ||
+    (pastPay.test(scene.s)
+      ? undefined
+      : parseFinancialSetupFlow(text, normalize(text), state, context, base)) ||
+    wholePurchase(scene) ||
+    interpretAll(scene) ||
+    interpret(scene);
+  return (
+    planned ||
+    unsure(
+      scene,
+      'Bunu bir işlemle eşleştiremedim. Şöyle deneyebilirsin: “Markete 350 lira verdim”, “Süt lazım”, “Yarın 10’da Ahmet’i aramayı hatırlat”.',
     )
-  ) {
-    return answer(planSummary(state, base, /bu hafta/.test(s)), [], {
-      ...context,
-      topic: 'plan',
-    });
-  }
-  if (/abonelik.*(?:toplam|maliyet|kadar|kac)/.test(s))
-    return answer(
-      `Aktif aboneliklerinin aylık eşdeğer maliyeti ${money(monthlySubscriptions(items))}. Yıllık ödemeler 12 aya bölünerek hesaplandı.`,
-      [],
-      { ...context, topic: 'finance' },
-    );
-  if (/(?:onumuzdeki|yaklasan).*(?:odeme|odemem|fatura)/.test(s)) {
-    const list = items
-      .filter(
-        (i) =>
-          ['bill', 'subscription', 'debt'].includes(i.kind) &&
-          !i.done &&
-          i.date &&
-          i.date <= addDays(base, 7),
-      )
-      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    return answer(
-      list.length
-        ? 'Gecikmiş ve önümüzdeki 7 günün ödemeleri:\n' +
-            list
-              .map((i) => `${i.date} — ${i.title}: ${money(i.amount)}`)
-              .join('\n')
-        : 'Önümüzdeki 7 gün içinde kayıtlı bir ödemen yok.',
-    );
-  }
-  if (/(?:ne kadar borclu|ne kadar borcum|borcu ne kadar)/.test(s)) {
-    const debts = items.filter((i) => i.kind === 'debt' && !i.done);
-    const uniquePeople = debts.filter(
-      (item, index) =>
-        debts.findIndex(
-          (other) => normalize(other.title) === normalize(item.title),
-        ) === index,
-    );
-    const match = matchItem(text, uniquePeople, context);
-    const list = match
-      ? debts.filter((i) => normalize(i.title) === normalize(match.title))
-      : [];
-    if (!match)
-      return answer(
-        'Kişinin adını açıkça yaz; örneğin “Mehmet bana ne kadar borçlu?”.',
-      );
-    const receivable = list
-      .filter((i) => i.status === 'receivable')
-      .reduce((a, i) => a + (i.amount || 0), 0);
-    const payable = list
-      .filter((i) => i.status === 'payable')
-      .reduce((a, i) => a + (i.amount || 0), 0);
-    return answer(
-      `${match.title}: ${money(receivable)} alacağın, ${money(payable)} borcun var.`,
-      [],
-      { lastId: match.id, topic: 'finance' },
-    );
-  }
-  if (/(?:kac para kaldi|kalan butce|butcem ne|param ne durumda)/.test(s)) {
-    const f = finance(state, base);
-    return answer(
-      state.settings.monthlyBudget
-        ? `Bu ay bütçende ${money(f.remaining)} kaldı. ${money(state.settings.monthlyBudget)} bütçenin ${money(f.expense)} tutarını kullandın.`
-        : 'Henüz aylık bütçe belirlemedin. Finans bölümünden bütçeni girebilirsin.',
-      [],
-      { ...context, topic: 'finance' },
-    );
-  }
-  if (
-    /(?:ne kadar|kadar para|en cok|gereksiz|karsilastir|gecen ay|harcamalarim).*(?:harca|gider)|(?:harca|gider).*(?:ne kadar|toplam|gereksiz|karsilastir)/.test(
-      s,
-    )
-  ) {
-    let start = base.slice(0, 7) + '-01';
-    if (/son 3 ay/.test(s)) start = addMonths(start, -2);
-    else if (/bu hafta/.test(s)) start = weekStart(base);
-    else if (/bugun/.test(s)) start = base;
-    const cat = category(s);
-    const expenses = items.filter(
-      (i) =>
-        i.kind === 'expense' &&
-        i.date &&
-        i.date >= start &&
-        i.date <= base &&
-        (cat === 'Diğer' || i.category === cat),
-    );
-    const total = expenses.reduce((a, i) => a + (i.amount || 0), 0);
-    const sums: Record<string, number> = {};
-    expenses.forEach((i) => {
-      const k = i.category || 'Diğer';
-      sums[k] = (sums[k] || 0) + (i.amount || 0);
-    });
-    let reply = `${start} – ${base} arasında ${cat === 'Diğer' ? 'toplam' : cat.toLocaleLowerCase('tr-TR') + ' için'} ${money(total)} harcadın.`;
-    if (/en cok|gereksiz|harcamalarim|karsilastir/.test(s))
-      reply +=
-        '\n' +
-        Object.entries(sums)
-          .sort((a, b) => b[1] - a[1])
-          .map(([c, a]) => `${c}: ${money(a)}`)
-          .join('\n');
-    if (/gecen ay|karsilastir/.test(s)) {
-      const prev = addMonths(base.slice(0, 7) + '-01', -1).slice(0, 7);
-      const last = items
-        .filter(
-          (i) =>
-            i.kind === 'expense' &&
-            i.date?.startsWith(prev) &&
-            (cat === 'Diğer' || i.category === cat),
-        )
-        .reduce((a, i) => a + (i.amount || 0), 0);
-      reply += `\nGeçen ayın tamamı: ${money(last)}.${last ? ` Fark: %${Math.round(((total - last) / last) * 100)} (bu ay henüz tamamlanmadı).` : ' Önceki ayda harcama yok; yüzde karşılaştırması yapılamaz.'}`;
-    }
-    if (/gereksiz/.test(s))
-      reply +=
-        '\nHangi harcamaların gereksiz olduğuna sen karar verirsin; yüksek tutarlı kategorileri gözden geçirebilirsin.';
-    return answer(reply, [], { ...context, topic: 'finance' });
-  }
-  if (/hedeflerim.*(?:nasil|gidiyor|durum)/.test(s)) {
-    const goals = items.filter((i) => i.kind === 'goal');
-    return answer(
-      goals.length
-        ? goals
-            .map(
-              (i) =>
-                `${i.title}: ${i.unit === 'TL' ? money(i.current) : i.current || 0} / ${i.unit === 'TL' ? money(i.target) : i.target} ${i.unit === 'TL' ? '' : i.unit || ''} (%${Math.round(((i.current || 0) / (i.target || 1)) * 100)})`,
-            )
-            .join('\n')
-        : 'Henüz bir hedefin yok. Plan bölümünden ekleyebilirsin.',
-    );
-  }
-  if (
-    /(?:evde|stok|ev ihtiyac).*(?:ne (?:eksik|var)|ihtiyac|bitmek|bitmis|azalan)/.test(
-      s,
-    )
-  ) {
-    const low = items.filter(
-      (i) =>
-        i.kind === 'stock' &&
-        (i.status === 'low' || i.status === 'out' || i.quantity === 0),
-    );
-    if (/(?:liste|alisveris).*(?:ekle|yaz)/.test(s)) {
-      const missing = low.filter(
-        (i) =>
-          !items.some(
-            (x) =>
-              x.kind === 'shopping' &&
-              !x.done &&
-              normalize(x.title) === normalize(i.title),
-          ),
-      );
-      return answer(
-        missing.length
-          ? `${missing.map((i) => i.title).join(', ')} alışveriş listesine eklenecek.`
-          : 'Eksik ürünlerin zaten listede veya stoklarda eksik kayıt yok.',
-        missing.map((i) => ({
-          type: 'create',
-          item: {
-            kind: 'shopping',
-            title: i.title,
-            quantity: 1,
-            category: i.category,
-            priority: 'normal',
-          },
-        })),
-      );
-    }
-    return answer(
-      low.length
-        ? 'Evde azalan veya bitenler: ' +
-            low.map((i) => i.title).join(', ') +
-            '.'
-        : 'Stok kayıtlarında eksik görünen ürün yok.',
-    );
-  }
-  if (
-    /(?:listeyi (?:soyle|goster)|alisveris (?:listem|listesi)|markete gidiyorum|temizlik urunlerini goster|yaklasik ne kadar tutar)/.test(
-      s,
-    ) &&
-    !/(?:ekle|sil|yaz|tekrar)/.test(s)
-  ) {
-    const list = items.filter(
-      (i) =>
-        i.kind === 'shopping' &&
-        !i.done &&
-        (!/temizlik urun/.test(s) ||
-          normalize(i.category || '') === 'temizlik'),
-    );
-    return answer(
-      list.length
-        ? `${list.map((i) => `${i.title} (${i.quantity || 1} ${i.unit || 'adet'})`).join(', ')}.\nTahmini toplam: ${money(shoppingTotal(list))}. ${list.some((i) => !i.price) ? 'Fiyatı girilmeyen ürünler toplama dahil değil.' : ''}`
-        : 'Alışveriş listen şu an boş.',
-    );
-  }
-  if (/^not (?:al|olustur)|not (?:ekle|birak)/.test(s)) {
-    const note = text.replace(/^not\s+(?:al|oluştur|ekle|bırak)[,:]?\s*/i, '');
-    return answer('Notun kaydedilecek.', [
-      {
-        type: 'create',
-        item: {
-          kind: 'note',
-          title: titleCase(note.slice(0, 80)),
-          notes: note,
-          date,
-        },
-      },
-    ]);
-  }
-  if (/(?:odedi[mn]|odendi|tahsil ettim|borcumu kapattim)/.test(s)) {
-    const item = matchItem(
-      text,
-      items.filter(
-        (i) => ['bill', 'subscription', 'debt'].includes(i.kind) && !i.done,
-      ),
-      context,
-    );
-    if (!item)
-      return answer(
-        'Ödenecek kaydı tek bir adla bulamadım. Fatura, abonelik veya kişinin tam adını söyle.',
-      );
-    return answer(
-      `${item.title} için ${money(item.amount)} ödeme kaydedilecek ve ilgili gelir/gider oluşturulacak.`,
-      [{ type: 'pay', id: item.id }],
-      { lastId: item.id, topic: 'finance' },
-    );
-  }
-  if (/(?:ertele|tasi|vaktim yok)/.test(s)) {
-    const item = matchItem(
-      text,
-      items.filter((i) => ['task', 'event'].includes(i.kind) && !i.done),
-      context,
-    );
-    if (!item) return answer('Hangi planı erteleyeceğini tam adıyla söyle.');
-    const target = /vaktim yok/.test(s)
-      ? addDays(base, 1)
-      : parseDate(
-          text.replace(
-            /^.*?\s+(?=(?:cumaya|cumartesiye|pazara|pazartesiye|saliya|carsambaya|persembeye)\b)/i,
-            '',
-          ),
-          base,
-        );
-    return answer(
-      `${item.title}, ${target}${time ? ' ' + time : ''} tarihine taşınacak.${/vaktim yok/.test(s) ? '\n\n' + planSummary({ ...state, items: state.items.map((i) => (i.id === item.id ? { ...i, date: target } : i)) }, base) : ''}`,
-      [
-        {
-          type: 'update',
-          id: item.id,
-          changes: { date: target, ...(time ? { time } : {}) },
-        },
-      ],
-      { lastId: item.id, topic: 'plan' },
-    );
-  }
-  if (
-    /(?:bitirdim|tamamladim|tamamla|spor yaptim|yuruyus yaptim|su ictim|kitap okudum)/.test(
-      s,
-    )
-  ) {
-    const list = items.filter(
-      (i) => ['task', 'event', 'habit'].includes(i.kind) && !i.done,
-    );
-    let item = matchItem(text, list, context);
-    if (!item && /spor yaptim/.test(s))
-      item = list.find(
-        (i) => i.kind === 'habit' && /spor/.test(normalize(i.title)),
-      );
-    if (!item)
-      return answer('Tamamlanacak görev veya alışkanlığı tam adıyla söyle.');
-    return answer(
-      `${item.title} tamamlanacak.`,
-      [{ type: 'complete', id: item.id }],
-      { lastId: item.id, topic: 'plan' },
-    );
-  }
-  if (/(?:aldim|alindi)/.test(s) && !amount) {
-    const item = matchItem(
-      text,
-      items.filter((i) => i.kind === 'shopping' && !i.done),
-      context,
-    );
-    if (item) {
-      const operations: Operation[] = [{ type: 'complete', id: item.id }];
-      const stock = items.find(
-        (i) =>
-          i.kind === 'stock' && normalize(i.title) === normalize(item.title),
-      );
-      if (stock)
-        operations.push({
-          type: 'update',
-          id: stock.id,
-          changes: {
-            quantity: (stock.quantity || 0) + (item.quantity || 1),
-            status: 'available',
-          },
-        });
-      return answer(
-        `${item.title} alındı olarak işaretlenecek.${stock ? ' Ev stoğuna da eklenecek.' : ''}`,
-        operations,
-        { lastId: item.id, lastProduct: item.title },
-      );
-    }
-  }
-  if (/(?:listeden|alisveristen).*(?:sil|cikar|kaldir)/.test(s)) {
-    const item = matchItem(
-      text,
-      items.filter((i) => i.kind === 'shopping' && !i.done),
-      context,
-    );
-    return item
-      ? answer(
-          `${item.title} alışveriş listesinden silinecek.`,
-          [{ type: 'delete', id: item.id }],
-          { lastProduct: item.title },
-        )
-      : answer(
-          'Silinecek ürünü tek bir kayıtla eşleştiremedim. Ürünün tam adını söyle.',
-        );
-  }
-  if (/(?:gecen sefer|son aldigim).*(?:tekrar|ekle)/.test(s)) {
-    const names = new Set<string>();
-    const list = items
-      .filter((i) => i.kind === 'shopping' && i.done)
-      .filter((i) => {
-        const key = normalize(i.title);
-        if (
-          names.has(key) ||
-          items.some(
-            (x) =>
-              x.kind === 'shopping' && !x.done && normalize(x.title) === key,
-          )
-        )
-          return false;
-        names.add(key);
-        return true;
-      });
-    return answer(
-      list.length
-        ? `${list.length} ürün tekrar listeye eklenecek.`
-        : 'Tekrar eklenecek tamamlanmış alışveriş ürünü yok.',
-      list.map((i) => ({
-        type: 'create',
-        item: {
-          kind: 'shopping',
-          title: i.title,
-          quantity: i.quantity,
-          price: i.price,
-          category: i.category,
-          done: false,
-        },
-      })),
-    );
-  }
-  if (/listeye de ekle/.test(s) && context.lastProduct) {
-    if (
-      items.some(
-        (i) =>
-          i.kind === 'shopping' &&
-          !i.done &&
-          normalize(i.title) === normalize(context.lastProduct!),
-      )
-    )
-      return answer(`${context.lastProduct} zaten alışveriş listende.`);
-    return answer(`${context.lastProduct} listeye eklenecek.`, [
-      {
-        type: 'create',
-        item: { kind: 'shopping', title: context.lastProduct, quantity: 1 },
-      },
-    ]);
-  }
-  if (/(?:stok).*(?:guncelle|adet|paket|kg|litre)/.test(s)) {
-    const item = matchItem(
-      text,
-      items.filter((i) => i.kind === 'stock'),
-      context,
-    );
-    const count = s.match(/(\d+)\s*(?:adet|paket|kg|litre)/);
-    if (!item || !count)
-      return answer(
-        'Stok adını ve miktarı söyle; örneğin “Pirinç stokta 3 kg”.',
-      );
-    const quantity = Number(count[1]);
-    return answer(
-      `${item.title} stoğu ${quantity} olacak.`,
-      [
-        {
-          type: 'update',
-          id: item.id,
-          changes: {
-            quantity,
-            status:
-              quantity === 0 ? 'out' : quantity === 1 ? 'low' : 'available',
-          },
-        },
-      ],
-      { lastId: item.id, lastProduct: item.title },
-    );
-  }
-  if (/bitti|kalmadi/.test(s) && !amount) {
-    const name = cleanProduct(text);
-    if (!name) return answer('Biten ürünün adını söyle.');
-    const found = items.find(
-      (i) => i.kind === 'stock' && normalize(i.title) === normalize(name),
-    );
-    const ops: Operation[] = [
-      found
-        ? {
-            type: 'update',
-            id: found.id,
-            changes: { quantity: 0, status: 'out' },
-          }
-        : {
-            type: 'create',
-            item: {
-              kind: 'stock',
-              title: titleCase(name),
-              quantity: 0,
-              status: 'out',
-              category: /deterjan|temiz|sabun/.test(normalize(name))
-                ? 'Temizlik'
-                : 'Market',
-            },
-          },
-    ];
-    if (
-      !items.some(
-        (i) =>
-          i.kind === 'shopping' &&
-          !i.done &&
-          normalize(i.title) === normalize(name),
-      )
-    )
-      ops.push({
-        type: 'create',
-        item: {
-          kind: 'shopping',
-          title: titleCase(name),
-          quantity: 1,
-          category:
-            found?.category ||
-            (/deterjan|temiz|sabun/.test(normalize(name))
-              ? 'Temizlik'
-              : 'Market'),
-        },
-      });
-    return answer(
-      `${titleCase(name)} bitmiş olarak işaretlenecek ve alışveriş listende yer alacak.`,
-      ops,
-      { lastProduct: titleCase(name), lastId: found?.id },
-    );
-  }
-  if (/borc/.test(s) && amount) {
-    const name = text
-      .split(/\d/)[0]
-      .replace(/^(bugün|dün)\s+/i, '')
-      .replace(/\s*(?:bana|benden|için)\s*$/i, '')
-      .replace(/['’](?:e|a|ye|ya|den|dan|ten|tan)\s*$/i, '')
-      .trim();
-    if (!name || name.length > 100)
-      return answer('Borç veya alacak için kişinin adını belirt.');
-    const receivable = /borc verdim|bana.*borclu/.test(s);
-    return answer(
-      `${name} için ${money(amount)} ${receivable ? 'alacak' : 'borç'} kaydedilecek.`,
-      [
-        {
-          type: 'create',
-          item: {
-            kind: 'debt',
-            title: name,
-            amount,
-            date,
-            status: receivable ? 'receivable' : 'payable',
-          },
-        },
-      ],
-      { topic: 'finance' },
-    );
-  }
-  if (/(?:hedefime|hedefine).*(?:ekle|biriktirdim)/.test(s) && amount) {
-    const item = matchItem(
-      text,
-      items.filter((i) => i.kind === 'goal'),
-      context,
-    );
-    return item
-      ? answer(
-          `${item.title} hedefine ${money(amount)} ilerleme eklenecek.`,
-          [{ type: 'contribute', id: item.id, amount }],
-          { lastId: item.id },
-        )
-      : answer('İlerleyeceğin hedefin tam adını söyle.');
-  }
-  if (/(?:hedef|birikim)/.test(s) && /ekle|olustur|hedefim|biriktir/.test(s)) {
-    const title = text
-      .replace(/[\d.,]+\s*(?:TL|lira|₺)/gi, '')
-      .replace(
-        /\b(?:için|birikim|hedefi|hedef|oluştur|ekle|biriktirmek istiyorum)\b/gi,
-        '',
-      )
-      .trim();
-    const count = s.match(/(\d+)\s*(kitap|gun|km)/);
-    if (!amount && !count)
-      return answer('Hedefin adını ve ulaşmak istediğin miktarı belirt.');
-    return answer('Yeni hedefin oluşturulacak.', [
-      {
-        type: 'create',
-        item: {
-          kind: 'goal',
-          title: titleCase(title) || 'Yeni hedef',
-          target: amount || Number(count![1]),
-          unit: amount ? 'TL' : count![2],
-          current: 0,
-          date,
-        },
-      },
-    ]);
-  }
-  if (/(?:fatura)/.test(s) && amount) {
-    const before = text.match(/^(.*?)\s*fatura/i)?.[1] || 'Fatura';
-    const title =
-      titleCase(before.replace(/^(bugün|yeni)\s+/i, '')) + ' faturası';
-    return answer(
-      `${title}: ${money(amount)}, ödeme tarihi ${date}.`,
-      [
-        {
-          type: 'create',
-          item: {
-            kind: 'bill',
-            title,
-            amount,
-            date,
-            category: 'Faturalar',
-            reminder: 1440,
-            repeat: 'none',
-          },
-        },
-      ],
-      { topic: 'finance' },
-    );
-  }
-  if (/(?:abonelik|abone)/.test(s) && amount) {
-    const title = text
-      .split(/\d/)[0]
-      .replace(/\s*(?:aboneliği|abonelik|için)\s*/gi, '')
-      .trim();
-    return answer(
-      `${title} aboneliği kaydedilecek.`,
-      [
-        {
-          type: 'create',
-          item: {
-            kind: 'subscription',
-            title: titleCase(title) || 'Abonelik',
-            amount,
-            date,
-            repeat: /yillik/.test(s) ? 'yearly' : 'monthly',
-            category: 'Abonelik',
-          },
-        },
-      ],
-      { topic: 'finance' },
-    );
-  }
-  if (amount && /gelir|maas|kazandim|hesabima yatti/.test(s)) {
-    return answer(
-      `${money(amount)} gelir kaydedilecek.`,
-      [
-        {
-          type: 'create',
-          item: {
-            kind: 'income',
-            title: /maas/.test(s) ? 'Maaş' : 'Gelir',
-            amount,
-            date,
-            category: /maas/.test(s) ? 'Maaş' : 'Diğer',
-          },
-        },
-      ],
-      { topic: 'finance' },
-    );
-  }
-  if (amount && /harca|yedim|aldim|gider|yakit|benzin|motorin/.test(s)) {
-    const cat = category(s);
-    const ops: Operation[] = [
-      {
-        type: 'create',
-        item: {
-          kind: 'expense',
-          title: cat === 'Diğer' ? text.slice(0, 120) : `${cat} harcaması`,
-          amount,
-          category: cat,
-          date,
-        },
-      },
-    ];
-    if (/yakit|benzin|motorin|arabaya|arac/.test(s)) {
-      const vehicles = items.filter((i) => i.kind === 'vehicle');
-      const vehicle =
-        matchItem(text, vehicles, context) ||
-        (vehicles.length === 1 ? vehicles[0] : undefined);
-      if (vehicle && ops[0].type === 'create')
-        ops[0].item.vehicleId = vehicle.id;
-    }
-    const km = s.match(/kilometre\s*([\d.]+)/);
-    if (km) {
-      const vehicles = items.filter((i) => i.kind === 'vehicle');
-      const vehicle =
-        matchItem(text, vehicles, context) ||
-        (vehicles.length === 1 ? vehicles[0] : undefined);
-      if (!vehicle)
-        return answer(
-          'Kilometreyi güncellemek için önce Ev → Araç bölümünde aracını ekle veya hangi araç olduğunu söyle.',
-        );
-      const mileage = Number(km[1].replace(/\./g, ''));
-      if (mileage < (vehicle.mileage || 0))
-        return answer(
-          'Yeni kilometre mevcut kilometreden düşük. Araç kaydını kontrol et.',
-        );
-      ops[0] = {
-        type: 'create',
-        item: {
-          kind: 'expense',
-          title: 'Yakıt',
-          amount,
-          category: 'Yakıt',
-          date,
-          vehicleId: vehicle.id,
-        },
-      };
-      ops.push({ type: 'update', id: vehicle.id, changes: { mileage } });
-    }
-    return answer(
-      `${money(amount)} ${cat.toLocaleLowerCase('tr-TR')} gideri kaydedilecek.${km ? ' Araç kilometresi de güncellenecek.' : ''}`,
-      ops,
-      { topic: 'finance' },
-    );
-  }
-  // A compound shopping trip carries one shared date/time across its actions.
-  if (/markete gidecegim/.test(s) && /ekle/.test(s)) {
-    const listText = text.match(/(?:gideceğim[.!]?\s*)(.*?)\s+ekle/i)?.[1];
-    if (!listText) return answer('Alışveriş ürünlerini açıkça söyle.');
-    const goods = products(listText);
-    const ops: Operation[] = goods
-      .filter(
-        (p) =>
-          !items.some(
-            (i) =>
-              i.kind === 'shopping' &&
-              !i.done &&
-              normalize(i.title) === normalize(p.title),
-          ),
-      )
-      .map((p) => ({ type: 'create', item: { kind: 'shopping', ...p } }));
-    ops.push({
-      type: 'create',
-      item: {
-        kind: 'task',
-        title: 'Market alışverişi',
-        date,
-        time: time || '19:00',
-        category: 'Ev',
-        reminder: 0,
-        priority: 'normal',
-      },
-    });
-    return answer(
-      `${goods.length} ürün ve ${date} ${time || '19:00'} için market hatırlatması oluşturulacak.`,
-      ops,
-      { lastProduct: goods.at(-1)?.title, topic: 'plan' },
-    );
-  }
-  if (/randevu|hatirlat|gorev|temizlemeyi|aramayi/.test(s)) {
-    const title = text
-      .replace(
-        /^(?:bugün|yarın|her\s+\S+|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar)\s+/i,
-        '',
-      )
-      .replace(
-        /saat\s*\d{1,2}(?:[.:]\d{2})?(?:['’](?:te|ta|de|da|e|a))?\s*/i,
-        '',
-      )
-      .replace(
-        /\s*(?:randevum var|hatırlat|hatırlatma oluştur|görev oluştur|görev ekle|lazım)[.!]*$/i,
-        '',
-      )
-      .trim();
-    if (!title) return answer('Hatırlatılacak işin adını da söyle.');
-    const repeat = /her gun/.test(s)
-      ? 'daily'
-      : /her ay/.test(s)
-        ? 'monthly'
-        : /her yil/.test(s)
-          ? 'yearly'
-          : /her (pazar|pazartesi|sali|carsamba|persembe|cuma|cumartesi)/.test(
-                s,
-              )
-            ? 'weekly'
-            : 'none';
-    return answer(
-      `${titleCase(title)}, ${date}${time ? ' ' + time : ''} için kaydedilecek.`,
-      [
-        {
-          type: 'create',
-          item: {
-            kind: /randevu/.test(s) ? 'event' : 'task',
-            title: titleCase(title),
-            date,
-            ...(time ? { time } : {}),
-            repeat,
-            priority: /onemli|acil/.test(s) ? 'high' : 'normal',
-            reminder: 15,
-            category: /temiz|ev/.test(s) ? 'Ev' : 'Kişisel',
-          },
-        },
-      ],
-      { topic: 'plan' },
-    );
-  }
-  if (/(?:fatura|abonelik|gelir|gider|borc|harcadim|butce|hedef)/.test(s))
-    return answer(
-      'Bu kayıt için türü ve tutarı açıkça belirt. Örneğin “350 TL market harcadım” veya “Elektrik faturası 1.350 TL, ayın 15’inde”.',
-      [],
-      context,
-      false,
-    );
-  if (
-    /(?:almam lazim|almam gerek|almaliyim|alisverise|markete .*ekle|listeye .*ekle|alisveris.*ekle|.*\bekle[.!]?$|alisverise.*yaz)/.test(
-      s,
-    )
-  ) {
-    const goods = products(text);
-    if (!goods.length) return answer('Listeye eklenecek ürünün adını söyle.');
-    const missing = goods.filter(
-      (p) =>
-        !items.some(
-          (i) =>
-            i.kind === 'shopping' &&
-            !i.done &&
-            normalize(i.title) === normalize(p.title),
-        ),
-    );
-    return answer(
-      missing.length
-        ? `${missing.map((p) => p.title).join(', ')} alışveriş listesine eklenecek.`
-        : 'Bu ürünler zaten alışveriş listende.',
-      missing.map((p) => ({
-        type: 'create',
-        item: {
-          kind: 'shopping',
-          ...p,
-          category: /deterjan|temiz|sabun/.test(normalize(p.title))
-            ? 'Temizlik'
-            : 'Market',
-          priority: 'normal',
-        },
-      })),
-      { lastProduct: goods.at(-1)?.title },
-    );
-  }
-  return answer(
-    'Bunu güvenle bir işlemle eşleştiremedim. Biraz daha açık yazabilir veya + düğmesinden kayıt ekleyebilirsin. Örneğin: “450 TL market harcadım”, “Yarın Ahmet’i aramayı hatırlat”, “Süt almam lazım”.',
-    [],
-    context,
-    false,
   );
 }

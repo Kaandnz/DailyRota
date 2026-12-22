@@ -223,7 +223,11 @@ export function applyOperations(
           amount: item.amount,
           category:
             item.category ||
-            (item.kind === 'subscription' ? 'Abonelik' : 'Faturalar'),
+            (item.kind === 'subscription'
+              ? 'Abonelik'
+              : item.kind === 'debt'
+                ? 'Diğer'
+                : 'Faturalar'),
           date: day,
           accountId: op.accountId || item.accountId,
           referenceId: item.id,
@@ -293,10 +297,16 @@ export function applyOperations(
   state.version = input.version + 1;
   return state;
 }
-export function undo(input: State): State {
+export function undo(input: State, id?: string): State {
   const state = structuredClone(input);
   const h = state.history.find((i) => !i.undone);
   if (!h) throw new Error('Geri alınacak işlem yok.');
+  if (id && h.id !== id)
+    throw new Error(
+      state.history.some((i) => i.id === id && i.undone)
+        ? 'Bu işlem zaten geri alındı.'
+        : 'Bu işlemden sonra başka bir değişiklik oldu. Profildeki geçmişten sırayla geri alabilirsin.',
+    );
   for (const p of h.patches) {
     state.items = state.items.filter((i) => i.id !== p.id);
     if (p.before) state.items.push(p.before);

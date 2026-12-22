@@ -16,6 +16,16 @@ const xaiApiKey = defineSecret('XAI_API_KEY');
 const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
 const geminiApiKey = defineSecret('GEMINI_API_KEY');
 
+// Kişi başı dakikada en fazla 20 istek; sayaç sunucu örneği başınadır.
+const recent = new Map<string, number[]>();
+function tooMany(uid: string, now = Date.now()) {
+  const list = (recent.get(uid) || []).filter((at) => now - at < 60000);
+  list.push(now);
+  recent.set(uid, list);
+  if (recent.size > 5000) recent.clear();
+  return list.length > 20;
+}
+
 export const assistantChat = onRequest(
   {
     region: 'europe-west1',
@@ -27,7 +37,6 @@ export const assistantChat = onRequest(
       openrouterApiKey,
       geminiApiKey,
     ],
-    cors: true,
     maxInstances: 10,
   },
   async (req, res) => {
@@ -47,6 +56,11 @@ export const assistantChat = onRequest(
       return; // auth-guard zaten 401 cevabını verdi
     }
 
+    if (tooMany(user.uid)) {
+      res.status(429).json({ error: 'Çok hızlı gidiyorsun, bir dakika sonra tekrar dene.' });
+      return;
+    }
+
     // 2. Girdi Doğrulama
     const { text, systemPrompt, preferredChain } = req.body as Partial<LlmRequestPayload>;
 
@@ -62,6 +76,11 @@ export const assistantChat = onRequest(
 
     if (typeof systemPrompt !== 'string' || systemPrompt.trim().length === 0) {
       res.status(400).json({ error: 'Sistem istemi (systemPrompt) zorunludur.' });
+      return;
+    }
+
+    if (systemPrompt.length > 60000) {
+      res.status(413).json({ error: 'Kayıtların bu istek için çok büyük. Yerleşik motoru kullan.' });
       return;
     }
 

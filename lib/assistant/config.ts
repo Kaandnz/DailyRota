@@ -21,6 +21,26 @@ export function formatGeminiModel(model: string = FIXED_GEMINI_MODEL): string {
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }
 
+/** Sıradaki kaydın sunucudaki sağlayıcı adı; tanınmayan adresler gönderilmez. */
+export function cloudProviderOf(endpoint: string): string | undefined {
+  let host: string;
+  try {
+    host = new URL(endpoint).hostname;
+  } catch {
+    return undefined;
+  }
+  return (
+    [
+      ['groq.com', 'groq'],
+      ['openai.com', 'openai'],
+      ['deepseek.com', 'deepseek'],
+      ['x.ai', 'xai'],
+      ['openrouter.ai', 'openrouter'],
+      ['googleapis.com', 'gemini'],
+    ] as const
+  ).find(([domain]) => host === domain || host.endsWith(`.${domain}`))?.[1];
+}
+
 export interface CustomApiPreset {
   id: string;
   name: string;

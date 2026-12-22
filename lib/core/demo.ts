@@ -1,5 +1,5 @@
 import { emptyState, type Item } from './types';
-import { today, addDays, monthStart } from './date';
+import { today, addDays, addMonths, monthStart } from './date';
 export function demoState() {
   const state = emptyState();
   state.demo = true;
@@ -32,6 +32,14 @@ export function demoState() {
     accountId: bank,
     date: monthStart(day),
   });
+  const car = put({
+    kind: 'vehicle',
+    title: 'Arabam',
+    mileage: 84200,
+    notes: 'Periyodik bakım: 90.000 km',
+    date: addDays(day, 60),
+    category: 'Muayene',
+  });
   const expenses: [string, number, string][] = [
     ['Haftalık market', 168450, 'Market'],
     ['Öğle yemeği', 42000, 'Yemek'],
@@ -49,8 +57,40 @@ export function demoState() {
       category,
       accountId: bank,
       date: addDays(day, -i),
+      ...(category === 'Yakıt' ? { vehicleId: car } : {}),
     }),
   );
+  // Önceki aylar: grafikler ve aylık karşılaştırma boş görünmesin.
+  const usual: [string, string, number, number][] = [
+    ['Haftalık market', 'Market', 172000, 3],
+    ['Pazar alışverişi', 'Market', 64000, 11],
+    ['Akaryakıt', 'Yakıt', 190000, 8],
+    ['Dışarıda yemek', 'Yemek', 88000, 14],
+    ['İnternet faturası', 'Faturalar', 75000, 16],
+    ['Spor salonu', 'Spor', 120000, 17],
+    ['Sinema', 'Eğlence', 46000, 20],
+    ['Haftalık market', 'Market', 158000, 23],
+  ];
+  for (let back = 1; back <= 5; back++) {
+    const month = addMonths(monthStart(day), -back);
+    put({
+      kind: 'income',
+      title: 'Aylık maaş',
+      amount: 5500000,
+      category: 'Maaş',
+      date: month,
+    });
+    usual.forEach(([title, category, amount, dayOfMonth], i) =>
+      put({
+        kind: 'expense',
+        title,
+        category,
+        amount: amount + ((back * 37 + i * 53) % 11) * 4000,
+        date: addDays(month, dayOfMonth),
+        ...(category === 'Yakıt' ? { vehicleId: car } : {}),
+      }),
+    );
+  }
   put({
     kind: 'task',
     title: 'Haftalık market alışverişi',
@@ -192,14 +232,6 @@ export function demoState() {
     amount: 50000,
     status: 'receivable',
     date: addDays(day, 10),
-  });
-  put({
-    kind: 'vehicle',
-    title: 'Arabam',
-    mileage: 84200,
-    notes: 'Periyodik bakım: 90.000 km',
-    date: addDays(day, 60),
-    category: 'Muayene',
   });
   put({
     kind: 'inventory',

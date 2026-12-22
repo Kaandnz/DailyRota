@@ -1,5 +1,5 @@
-import DailyApp from '@/components/daily-app';
+import App from '@/components/app';
 export const dynamic = 'force-static';
-export default function Home() {
-  return <DailyApp />;
+export default function Page() {
+  return <App />;
 }

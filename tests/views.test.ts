@@ -5,115 +5,102 @@ import { renderToString } from 'react-dom/server';
 import { demoState } from '../lib/core/demo';
 import { emptyState, kinds } from '../lib/core/types';
 import { validateImport } from '../lib/core/validation';
-import { Dashboard } from '../components/dashboard';
-import { FinanceView } from '../components/finance-view';
-import { PlanView } from '../components/plan-view';
-import { HouseView } from '../components/house-view';
-import { ProfileView } from '../components/profile-view';
+import { Home } from '../components/home';
+import { Finance } from '../components/finance';
+import { Plan } from '../components/plan';
+import { House } from '../components/house';
+import { Profile } from '../components/profile';
+import { RecordFields } from '../components/record-sheet';
+import { createDraft } from '../lib/core/draft';
+import { pageTabs } from '../hooks/use-route';
 import type { Rota } from '../hooks/use-rota';
-import { RecordForm } from '../components/record-form';
+
 const noop = () => {};
-function props(state = demoState()) {
-  return {
-    state,
-    busy: false,
-    act: async () => true,
-    edit: noop,
-    navigate: noop,
-    ask: noop,
-  };
-}
-void test('demo data satisfies the same import validation as real records', () =>
+const props = (state = demoState()) => ({
+  state,
+  act: () => true,
+  edit: noop,
+  navigate: noop,
+});
+const clean = (html: string) => {
+  assert.doesNotMatch(html, /NaN|undefined|\[object|Infinity|Invalid Date/);
+  return html;
+};
+void test('örnek veri gerçek kayıtlarla aynı doğrulamadan geçer', () =>
   assert.doesNotThrow(() => validateImport(demoState())));
+
 for (const state of [demoState(), emptyState()]) {
-  void test(`dashboard renders ${state.demo ? 'demo' : 'empty'} working surface`, () => {
-    const html = renderToString(createElement(Dashboard, props(state)));
-    assert.match(html, /Günün akışı/);
-    assert.match(html, /Aylık harcamaların/);
-    assert.doesNotMatch(html, /NaN/);
-  });
-  for (const tab of [
-    'overview',
-    'transactions',
-    'payments',
-    'accounts',
-    'budgets',
-    'debts',
-  ])
-    void test(`finance ${tab} renders ${state.demo ? 'demo' : 'empty'}`, () => {
-      const html = renderToString(
-        createElement(FinanceView, { ...props(state), tab, onTab: noop }),
-      );
-      assert.match(html, /data-slot="tabs"/);
-      assert.doesNotMatch(html, /NaN/);
-    });
-  for (const tab of ['tasks', 'calendar', 'goals', 'habits', 'notes'])
-    void test(`plan ${tab} renders ${state.demo ? 'demo' : 'empty'}`, () => {
-      const html = renderToString(
-        createElement(PlanView, { ...props(state), tab, onTab: noop }),
-      );
-      assert.match(html, /data-slot="tabs"/);
-      assert.doesNotMatch(html, /NaN/);
-    });
-  for (const tab of [
-    'shopping',
-    'stock',
-    'maintenance',
-    'inventory',
-    'vehicles',
-  ])
-    void test(`house ${tab} renders ${state.demo ? 'demo' : 'empty'}`, () => {
-      const html = renderToString(
-        createElement(HouseView, { ...props(state), tab, onTab: noop }),
-      );
-      assert.match(html, /data-slot="tabs"/);
-      assert.doesNotMatch(html, /NaN/);
-    });
-}
-for (const kind of kinds)
-  void test(`form ${kind} initializes`, () => {
-    assert.doesNotThrow(() =>
+  const name = state.demo ? 'örnek' : 'boş';
+  void test(`ana ekran (${name})`, () => {
+    const html = clean(
       renderToString(
-        createElement(RecordForm, {
-          editor: { kind },
-          state: demoState(),
-          onClose: noop,
-          onSave: async () => true,
-          busy: false,
+        createElement(Home, {
+          ...props(state),
+          now: new Date(),
+          avatar: null,
+          onSearch: noop,
         }),
       ),
     );
+    assert.match(html, /Bugünün rotası/);
   });
-
-for (const state of [demoState(), emptyState()])
-  for (const tab of ['settings', 'assistant', 'history', 'data'])
-    void test(`profile ${tab} renders ${state.demo ? 'demo' : 'empty'}`, () => {
+  for (const [page, View] of [
+    ['finance', Finance],
+    ['plan', Plan],
+    ['house', House],
+  ] as const)
+    for (const [tab] of pageTabs[page])
+      void test(`${page}/${tab} (${name})`, () => {
+        const html = clean(
+          renderToString(createElement(View, { ...props(state), tab })),
+        );
+        assert.ok(html.length > 40, 'ekran boş kalmasın');
+      });
+  for (const [tab] of pageTabs.profile)
+    void test(`profile/${tab} (${name})`, () => {
       const rota: Rota = {
         state,
-        loading: false,
-        error: '',
+        ready: true,
+        user: { id: 'cihaz', name: '', email: '', anonymous: true },
+        sync: 'local',
+        syncError: '',
+        signedOut: false,
         busy: false,
         pending: null,
-        setPending: noop,
-        updatePendingLine: noop,
-        reply: '',
-        setReply: noop,
-        user: { id: 'test', name: '', email: '', anonymous: true },
-        refresh: async () => {},
-        act: async () => true,
-        run: async () => true,
-        confirm: async () => {},
+        messages: [],
+        act: () => true,
+        undo: () => true,
+        replaceAll: () => true,
         ask: async () => {},
-        lastCommand: '',
-        account: async () => true,
-        logout: async () => {},
+        post: noop,
+        confirm: () => true,
+        cancelPending: noop,
+        correctLine: noop,
+        account: async () => {},
+        logout: async () => true,
+        retrySync: noop,
+        clearMessages: noop,
       };
-      const html = renderToString(
-        createElement(ProfileView, { rota, tab, onTab: noop }),
-      );
-      assert.doesNotMatch(html, /NaN/);
-      if (tab === 'settings') {
-        assert.match(html, /Hesap oluştur/);
-        assert.match(html, /Misafir erişimi/);
-      }
+      const html = clean(renderToString(createElement(Profile, { rota, tab })));
+      if (tab === 'settings') assert.match(html, /Hesap aç/);
     });
+}
+for (const kind of kinds)
+  void test(`form ${kind}: yeni ve düzenleme`, () => {
+    const state = demoState();
+    const existing = state.items.find((i) => i.kind === kind);
+    for (const [item, editing] of [
+      [{}, false],
+      [existing || {}, !!existing],
+    ] as const)
+      clean(
+        renderToString(
+          createElement(RecordFields, {
+            draft: createDraft(kind, item, editing),
+            set: noop,
+            state,
+            editing,
+          }),
+        ),
+      );
+  });

@@ -1,137 +1,73 @@
 'use client';
+import { useRef, type ReactNode } from 'react';
+import { Drawer } from '@base-ui/react/drawer';
+import { X } from 'lucide-react';
+import { useBack } from '@/hooks/use-back';
+import { cx } from '@/lib/utils';
 
-import * as React from 'react';
-import { Dialog as SheetPrimitive } from '@base-ui/react/dialog';
-
-import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { XIcon } from 'lucide-react';
-
-function Sheet({ ...props }: SheetPrimitive.Root.Props) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />;
-}
-
-function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
-  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
-}
-
-function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
-  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
-}
-
-function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
-}
-
-function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
-  return (
-    <SheetPrimitive.Backdrop
-      data-slot="sheet-overlay"
-      className={cn(
-        'bg-black/10 supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-50 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function SheetContent({
-  className,
+/** Telefonda alttan açılan, geniş ekranda ortalanan panel. */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  description,
+  hideTitle = false,
   children,
-  side = 'right',
-  showCloseButton = true,
-  ...props
-}: SheetPrimitive.Popup.Props & {
-  side?: 'top' | 'right' | 'bottom' | 'left';
-  showCloseButton?: boolean;
-}) {
-  return (
-    <SheetPortal>
-      <SheetOverlay />
-      <SheetPrimitive.Popup
-        data-slot="sheet-content"
-        data-side={side}
-        className={cn(
-          'bg-popover text-popover-foreground fixed z-50 flex flex-col gap-4 bg-clip-padding text-sm shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:data-ending-style:translate-x-[2.5rem] data-[side=right]:data-starting-style:translate-x-[2.5rem] data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]',
-          className,
-        )}
-        {...props}
-      >
-        {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
-        )}
-      </SheetPrimitive.Popup>
-    </SheetPortal>
-  );
-}
-
-function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot="sheet-header"
-      className={cn('gap-0.5 p-4 flex flex-col', className)}
-      {...props}
-    />
-  );
-}
-
-function SheetFooter({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot="sheet-footer"
-      className={cn('gap-2 p-4 mt-auto flex flex-col', className)}
-      {...props}
-    />
-  );
-}
-
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
-  return (
-    <SheetPrimitive.Title
-      data-slot="sheet-title"
-      className={cn(
-        'text-foreground text-base font-medium cn-font-heading',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-function SheetDescription({
+  footer,
   className,
-  ...props
-}: SheetPrimitive.Description.Props) {
+  focusFirst = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  hideTitle?: boolean;
+  children: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  /** Yeni kayıtta ilk alan hazır olsun, klavye kendiliğinden açılsın. */
+  focusFirst?: boolean;
+}) {
+  useBack(open, onClose);
+  const popup = useRef<HTMLDivElement>(null);
   return (
-    <SheetPrimitive.Description
-      data-slot="sheet-description"
-      className={cn('text-muted-foreground text-sm', className)}
-      {...props}
-    />
+    <Drawer.Root open={open} onOpenChange={(next) => !next && onClose()}>
+      <Drawer.VirtualKeyboardProvider>
+        <Drawer.Portal>
+          <Drawer.Backdrop className="sheet-backdrop" />
+          <Drawer.Viewport className="sheet-viewport">
+            <Drawer.Popup
+              ref={popup}
+              className={cx('sheet', className)}
+              initialFocus={() =>
+                (focusFirst &&
+                  popup.current?.querySelector<HTMLElement>(
+                    '.sheet-body input:not([type=radio]), .sheet-body textarea',
+                  )) ||
+                popup.current
+              }
+            >
+              <header className="sheet-head">
+                <Drawer.Title
+                  className={cx('sheet-title', hideTitle && 'sr-only')}
+                >
+                  {title}
+                </Drawer.Title>
+                <Drawer.Close className="icon-button" aria-label="Kapat">
+                  <X size={22} />
+                </Drawer.Close>
+              </header>
+              {description && (
+                <Drawer.Description className="sheet-description">
+                  {description}
+                </Drawer.Description>
+              )}
+              <Drawer.Content className="sheet-body">{children}</Drawer.Content>
+              {footer && <footer className="sheet-foot">{footer}</footer>}
+            </Drawer.Popup>
+          </Drawer.Viewport>
+        </Drawer.Portal>
+      </Drawer.VirtualKeyboardProvider>
+    </Drawer.Root>
   );
 }
-
-export {
-  Sheet,
-  SheetTrigger,
-  SheetClose,
-  SheetContent,
-  SheetHeader,
-  SheetFooter,
-  SheetTitle,
-  SheetDescription,
-};

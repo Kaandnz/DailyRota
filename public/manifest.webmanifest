@@ -1,1 +1,128 @@
-{"name":"Rota · DailyTracker","short_name":"Rota","lang":"tr","start_url":"/","display":"standalone","background_color":"#f5f6f8","theme_color":"#22272e","icons":[{"src":"/favicon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{
+  "id": "/",
+  "name": "Rota: para, plan ve ev",
+  "short_name": "Rota",
+  "description": "Harcamalarını, faturalarını, işlerini, alışverişini ve ev düzenini Türkçe konuşarak ya da yazarak yönet.",
+  "lang": "tr",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#d3e8f1",
+  "theme_color": "#d3e8f1",
+  "categories": ["finance", "productivity", "lifestyle"],
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  },
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Gider ekle",
+      "short_name": "Gider",
+      "url": "/?ekle=gider",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Rota’ya söyle",
+      "short_name": "Söyle",
+      "url": "/?ekle=ses",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Alışveriş listesi",
+      "short_name": "Alışveriş",
+      "url": "/#/house/shopping",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "İş ekle",
+      "short_name": "İş",
+      "url": "/?ekle=is",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "baslik",
+      "text": "metin",
+      "url": "baglanti"
+    }
+  },
+  "screenshots": [
+    {
+      "src": "/screenshots/bugun.jpg",
+      "sizes": "370x812",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Günün rotası ve harcama payı"
+    },
+    {
+      "src": "/screenshots/asistan.jpg",
+      "sizes": "370x812",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Konuşarak kayıt, onaydan sonra kaydedilir"
+    },
+    {
+      "src": "/screenshots/finans.jpg",
+      "sizes": "370x812",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "Aylık gider, bütçe ve grafikler"
+    },
+    {
+      "src": "/screenshots/takvim.jpg",
+      "sizes": "370x812",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "İşler ve ödemeler aynı takvimde"
+    }
+  ]
+}

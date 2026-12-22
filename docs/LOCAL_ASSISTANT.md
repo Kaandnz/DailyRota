@@ -11,7 +11,7 @@ ollama pull qwen3:8b
 OLLAMA_ORIGINS=https://dailyrota.web.app ollama serve
 ```
 
-Önceden çalışan Ollama uygulamasını aynı portta ikinci kez başlatma; mevcut servisin izinli origin ayarını güncelle. Profil → Asistan & ses → Kendi modelim seç. Model adını indirdiğin adla eşleştir; aynı cihazdaysan adres `http://localhost:11434`.
+Önceden çalışan Ollama uygulamasını aynı portta ikinci kez başlatma; mevcut servisin izinli origin ayarını güncelle. Profil → Asistan → Kendi bilgisayarım seç. Model adını indirdiğin adla eşleştir; aynı cihazdaysan adres `http://localhost:11434`.
 
 Rota, Ollama `/api/chat` JSON arayüzünü `stream:false` ve `format:json` ile kullanır. Kişisel kayıtların seçtiğin model sunucusuna gönderilir. Yalnız kendi güvendiğin sunucuyu kullan. Telefonda `localhost` telefonun kendisini ifade eder; bilgisayarındaki modele erişmek için HTTPS ile erişilebilen kendi sunucu adresin gerekir. HTTP uzak sunucular reddedilir. Tarayıcı yerel ağ/karma içerik erişimini engelliyorsa metin komut motoruna geç veya kendi HTTPS proxy'ni yapılandır.
 

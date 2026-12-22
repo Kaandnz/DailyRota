@@ -128,8 +128,18 @@ export interface DraftDetails {
   lines?: PurchaseLine[];
   unallocatedAmount?: number;
   unallocatedCategory?: string;
-  shoppingItems?: { title: string; action: 'complete' | 'create'; matchedId?: string }[];
-  stockItems?: { title: string; action: 'update' | 'create'; quantity?: number; note?: string; matchedId?: string }[];
+  shoppingItems?: {
+    title: string;
+    action: 'complete' | 'create';
+    matchedId?: string;
+  }[];
+  stockItems?: {
+    title: string;
+    action: 'update' | 'create';
+    quantity?: number;
+    note?: string;
+    matchedId?: string;
+  }[];
   accounts?: { title: string; balance: number; action: 'create' | 'update' }[];
   debts?: { title: string; amount: number; action: 'create' | 'update' }[];
   bills?: { title: string; amount: number; action: 'create' | 'update' }[];
@@ -147,17 +157,17 @@ export const labels: Record<Kind, string> = {
   income: 'Gelir',
   transfer: 'Transfer',
   account: 'Hesap',
-  budget: 'Kategori bütçesi',
-  task: 'Görev',
-  event: 'Randevu / özel gün',
+  budget: 'Kategori sınırı',
+  task: 'İş',
+  event: 'Randevu',
   shopping: 'Alışveriş ürünü',
-  stock: 'Ev stoğu',
-  bill: 'Fatura / taksit',
+  stock: 'Evdeki ürün',
+  bill: 'Fatura',
   subscription: 'Abonelik',
-  debt: 'Borç / alacak',
+  debt: 'Borç',
   goal: 'Hedef',
   habit: 'Alışkanlık',
-  inventory: 'Envanter / garanti',
+  inventory: 'Eşya',
   vehicle: 'Araç',
   note: 'Not',
 };

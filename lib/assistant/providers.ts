@@ -57,6 +57,24 @@ export function buildGeminiSystemPrompt(
   const vehicles = state.items
     .filter((i) => i.kind === 'vehicle')
     .map((i) => ({ id: i.id, title: i.title, mileage: i.mileage }));
+  // Erteleme, ödeme ve tamamlama için modelin doğru kimliği bilmesi gerekir.
+  const open = (kinds: string[]) =>
+    state.items
+      .filter((i) => kinds.includes(i.kind) && !i.done)
+      .sort((a, b) => (a.date || '9').localeCompare(b.date || '9'))
+      .slice(0, 60)
+      .map((i) => ({
+        id: i.id,
+        kind: i.kind,
+        title: i.title,
+        date: i.date,
+        time: i.time,
+        amount: i.amount,
+        status: i.status,
+        target: i.target,
+        current: i.current,
+        unit: i.unit,
+      }));
 
   return `Sen Türkçe Rota kişisel yaşam asistanısın. Bugün ${base}, saat dilimi Europe/Istanbul.
 Kullanıcının doğal Türkçe komutlarını analiz ederek Rota veritabanı işlemlerine dönüştürürsün.
@@ -102,12 +120,15 @@ DİĞER MODÜLLER VE İŞLEMLER:
   Stok: ${JSON.stringify(stockItems)}
   Hesaplar: ${JSON.stringify(accounts)}
   Araçlar: ${JSON.stringify(vehicles)}
+  Açık işler ve randevular: ${JSON.stringify(open(['task', 'event']))}
+  Bekleyen ödemeler ve borçlar: ${JSON.stringify(open(['bill', 'subscription', 'debt']))}
+  Hedefler ve alışkanlıklar: ${JSON.stringify(open(['goal', 'habit']))}
   Aylık Bütçe: ${state.settings.monthlyBudget}
   Bağlam: ${JSON.stringify(context)}`;
 }
 
 export { FIXED_GEMINI_MODEL, formatGeminiModel } from './config';
-import { FIXED_GEMINI_MODEL } from './config';
+import { FIXED_GEMINI_MODEL, cloudProviderOf } from './config';
 
 export class GeminiProvider implements AssistantProvider {
   async interpret(text: string, state: State, context: Context): Promise<Plan> {
@@ -285,18 +306,17 @@ export class CloudProxyAssistantProvider implements AssistantProvider {
 
     if (!token) {
       throw new Error(
-        'Bulut asistanını kullanmak için lütfen oturum açın (Misafir oturumu veya E-posta).',
+        'Bulut kasasını kullanmak için Profil bölümünden hesabınla oturum açın.',
       );
     }
 
     const systemPrompt = buildGeminiSystemPrompt(state, context);
     const preferredChain = (state.settings.customApiChain || [])
       .filter((e) => e.enabled !== false)
-      .map((e) => ({
-        provider: e.id,
-        model: e.model,
-        endpoint: e.endpoint,
-      }));
+      .flatMap((e) => {
+        const provider = cloudProviderOf(e.endpoint);
+        return provider ? [{ provider, model: e.model }] : [];
+      });
 
     let response: Response;
     try {
@@ -310,7 +330,8 @@ export class CloudProxyAssistantProvider implements AssistantProvider {
         body: JSON.stringify({
           text,
           systemPrompt,
-          preferredChain: preferredChain.length > 0 ? preferredChain : undefined,
+          preferredChain:
+            preferredChain.length > 0 ? preferredChain : undefined,
         }),
       });
     } catch (netErr: unknown) {
@@ -318,6 +339,8 @@ export class CloudProxyAssistantProvider implements AssistantProvider {
       throw new Error(`Bulut asistan servisine bağlanılamadı: ${netMsg}`);
     }
 
+    if (response.status === 404)
+      throw new Error('Bulut kasası bu sitede henüz kurulmamış.');
     if (!response.ok) {
       let errMsg = '';
       try {
@@ -451,7 +474,8 @@ export class ChainAssistantProvider implements AssistantProvider {
           }),
         });
       } catch (netErr: unknown) {
-        const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+        const netMsg =
+          netErr instanceof Error ? netErr.message : String(netErr);
         if (netMsg.toLowerCase().includes('fetch')) {
           throw new Error('Bağlantı kurulamadı (CORS engeli veya ağ hatası).');
         }
@@ -461,7 +485,9 @@ export class ChainAssistantProvider implements AssistantProvider {
       if (!response.ok) {
         let detail = '';
         try {
-          const errData = (await response.json()) as { error?: { message?: string } } | null;
+          const errData = (await response.json()) as {
+            error?: { message?: string };
+          } | null;
           detail = errData?.error?.message || '';
         } catch {
           detail = await response.text().catch(() => '');
@@ -472,7 +498,9 @@ export class ChainAssistantProvider implements AssistantProvider {
         if (response.status === 429) {
           throw new Error('Gemini API kotası aşıldı (429 Rate Limit)');
         }
-        throw new Error(`HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`);
+        throw new Error(
+          `HTTP ${response.status}: ${detail.slice(0, 150) || 'Bilinmeyen hata'}`,
+        );
       }
 
       const data = (await response.json()) as {
@@ -511,9 +539,12 @@ export class ChainAssistantProvider implements AssistantProvider {
           body: JSON.stringify(payload),
         });
       } catch (netErr: unknown) {
-        const netMsg = netErr instanceof Error ? netErr.message : String(netErr);
+        const netMsg =
+          netErr instanceof Error ? netErr.message : String(netErr);
         if (netMsg.toLowerCase().includes('fetch')) {
-          throw new Error(`Bağlantı kurulamadı (CORS engeli): ${entry.name} sunucusu doğrudan tarayıcıdan erişime izin vermedi.`);
+          throw new Error(
+            `Bağlantı kurulamadı (CORS engeli): ${entry.name} sunucusu doğrudan tarayıcıdan erişime izin vermedi.`,
+          );
         }
         throw new Error(`Bağlantı hatası: ${netMsg}`);
       }
@@ -675,7 +706,9 @@ export async function testCustomApiConnection(
       if (!res.ok) {
         let detail = '';
         try {
-          const errJson = (await res.json()) as { error?: { message?: string } } | null;
+          const errJson = (await res.json()) as {
+            error?: { message?: string };
+          } | null;
           detail = errJson?.error?.message || '';
         } catch {
           detail = await res.text().catch(() => '');
@@ -692,7 +725,10 @@ export async function testCustomApiConnection(
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.toLowerCase().includes('fetch')) {
-        return { ok: false, message: 'CORS engeli: Tarayıcı isteği engelledi.' };
+        return {
+          ok: false,
+          message: 'CORS engeli: Tarayıcı isteği engelledi.',
+        };
       }
       return { ok: false, message: `Bağlantı hatası: ${msg.slice(0, 100)}` };
     }
@@ -753,7 +789,8 @@ export async function testCustomApiConnection(
     if (msg.toLowerCase().includes('fetch')) {
       return {
         ok: false,
-        message: 'CORS engeli: Sunucu doğrudan tarayıcı erişimine izin vermedi.',
+        message:
+          'CORS engeli: Sunucu doğrudan tarayıcı erişimine izin vermedi.',
       };
     }
     return { ok: false, message: `Bağlantı hatası: ${msg.slice(0, 100)}` };

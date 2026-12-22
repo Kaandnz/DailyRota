@@ -80,81 +80,10 @@ export function parseAmount(input: string): number | undefined {
   const amount = Math.round(Number(n) * 100);
   return Number.isFinite(amount) && amount > 0 ? amount : undefined;
 }
-const weekdays = [
-  'pazar',
-  'pazartesi',
-  'sali',
-  'carsamba',
-  'persembe',
-  'cuma',
-  'cumartesi',
-];
 export function lastBusinessDayOfMonth(year: number, month: number): string {
   const lastDay = new Date(Date.UTC(year, month, 0));
   const dow = lastDay.getUTCDay();
   if (dow === 6) lastDay.setUTCDate(lastDay.getUTCDate() - 1);
   else if (dow === 0) lastDay.setUTCDate(lastDay.getUTCDate() - 2);
   return lastDay.toISOString().slice(0, 10);
-}
-export function parseDate(text: string, base = today()): string {
-  const s = normalize(text);
-  const iso = s.match(/\b\d{4}-\d{2}-\d{2}\b/);
-  if (iso && validDate(iso[0])) return iso[0];
-  const withoutMoney = s
-    .replace(/[-−]?\d[\d.,]*\s*(?:tl|lira|₺)/g, '')
-    .replace(/₺\s*[-−]?\d[\d.,]*/g, '');
-  const explicit = withoutMoney.match(
-    /\b(\d{1,2})[./](\d{1,2})(?:[./](\d{4}))?\b/,
-  );
-  if (explicit) {
-    const d = `${explicit[3] || base.slice(0, 4)}-${explicit[2].padStart(2, '0')}-${explicit[1].padStart(2, '0')}`;
-    if (validDate(d)) return d;
-  }
-  if (/obur gun/.test(s)) return addDays(base, 2);
-  if (/yarin/.test(s)) return addDays(base, 1);
-  if (/dun\b/.test(s)) return addDays(base, -1);
-  if (/son\s*[iı][sş]\s*g[uü]n[uü]/.test(s)) {
-    const [y, m] = base.split('-').map(Number);
-    const lbd = lastBusinessDayOfMonth(y, m);
-    return lbd < base
-      ? lastBusinessDayOfMonth(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1)
-      : lbd;
-  }
-  if (/ayin\s+son\s+gunu/.test(s)) {
-    const [y, m] = base.split('-').map(Number);
-    const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-    return lastDay < base
-      ? new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 0))
-          .toISOString()
-          .slice(0, 10)
-      : lastDay;
-  }
-  const monthDay = s.match(/ayin\s+(\d{1,2})/);
-  if (monthDay) {
-    const day = base.slice(0, 8) + monthDay[1].padStart(2, '0');
-    if (validDate(day)) return day < base ? addMonths(day, 1) : day;
-  }
-  for (let i = 0; i < weekdays.length; i++)
-    if (new RegExp('\\b' + weekdays[i] + '(?:\\b|ya|ye)').test(s)) {
-      const dow = new Date(base + 'T12:00:00Z').getUTCDay();
-      let delta = (i - dow + 7) % 7;
-      if (delta === 0 && !/bugun/.test(s)) delta = 7;
-      return addDays(base, delta);
-    }
-  return base;
-}
-export function parseTime(text: string): string | undefined {
-  const s = normalize(text);
-  const m =
-    s.match(
-      /(?:saat\s*|aksam\s*|sabah\s*|ogle[n]?\s*)(\d{1,2})(?:[.:](\d{2}))?/,
-    ) || s.match(/\b(\d{1,2}):(\d{2})\s*(?:'?(?:te|ta|e|a))?/);
-  if (!m) return undefined;
-  let h = Number(m[1]);
-  const min = Number(m[2] || 0);
-  if (/aksam|ogle|gece/.test(s) && h < 12) h += 12;
-  else if (h >= 1 && h <= 7 && !/sabah|gece/.test(s)) h += 12;
-  return h <= 23 && min <= 59
-    ? `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
-    : undefined;
 }

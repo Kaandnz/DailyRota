@@ -29,11 +29,8 @@
     "build/**",
     "dist/**",
     "coverage/**",
-    "functions/node_modules/**",
-    "functions/lib/**",
-    "next-env.d.ts",
-    "components/ui/**",
-    "hooks/use-mobile.ts"
+    "functions/**",
+    "next-env.d.ts"
   ],
   "rules": {
     "no-array-constructor": "error",
@@ -59,11 +56,7 @@
     "jsx-a11y/label-has-associated-control": [
       "error",
       {
-        "controlComponents": [
-          "Input",
-          "Textarea",
-          "Choice"
-        ],
+        "controlComponents": ["Tick", "MoneyInput", "Choice"],
         "depth": 4
       }
     ]

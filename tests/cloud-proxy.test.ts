@@ -114,3 +114,50 @@ void test('CloudProxyAssistantProvider handles server 502 error properly', async
     /Tüm sunucu tarafı AI sağlayıcıları başarısız oldu/i,
   );
 });
+
+void test('sunucuya anahtar adresi değil, tanınan sağlayıcı adı gider', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let sent: { preferredChain?: unknown } = {};
+  // eslint-disable-next-line typescript/require-await
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(String(init?.body as string)) as typeof sent;
+    return new Response('', { status: 404 });
+  };
+  const { auth } = await import('../lib/storage/firebase');
+  Object.defineProperty(auth, 'currentUser', {
+    value: { getIdToken: () => Promise.resolve('jeton') },
+    configurable: true,
+  });
+  const entry = (id: string, endpoint: string) => ({
+    id,
+    name: id,
+    endpoint,
+    model: 'm',
+    apiKey: '',
+    enabled: true,
+  });
+  await assert.rejects(
+    new CloudProxyAssistantProvider().interpret(
+      'Test',
+      makeState({
+        settings: {
+          ...emptyState().settings,
+          customApiChain: [
+            entry('api-1', 'https://api.groq.com/openai/v1'),
+            entry('api-2', 'https://kotu.example/groq.com'),
+            entry('api-3', 'https://generativelanguage.googleapis.com/v1beta'),
+          ],
+        },
+      }),
+      {},
+    ),
+    /henüz kurulmamış/,
+  );
+  assert.deepEqual(sent.preferredChain, [
+    { provider: 'groq', model: 'm' },
+    { provider: 'gemini', model: 'm' },
+  ]);
+});

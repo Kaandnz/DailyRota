@@ -7,13 +7,8 @@ import {
   accountBalance,
   needsConfirmation,
 } from '../lib/core/engine';
-import {
-  parseAmount,
-  parseDate,
-  parseTime,
-  today,
-  addMonths,
-} from '../lib/core/date';
+import { parseAmount, today, addMonths } from '../lib/core/date';
+import { parseDate, parseTime } from '../lib/core/when';
 import { parseCommand } from '../lib/assistant/parser';
 import { validateImport } from '../lib/core/validation';
 import {

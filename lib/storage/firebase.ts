@@ -1,5 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
+  connectAuthEmulator,
   getAuth,
   signInAnonymously,
   signInWithEmailAndPassword,
@@ -12,6 +13,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  connectFirestoreEmulator,
   getFirestore,
   doc,
   getDocFromServer,
@@ -21,7 +23,9 @@ import {
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase-config';
 import { emptyState, type State } from '../core/types';
-import { validateImport, validateStoredState } from '../core/validation';
+import { validateStoredState } from '../core/validation';
+import type { DeviceUser } from './device';
+import { mergeStates, sameContent } from './merge';
 import {
   performAction,
   type ActionRequest,
@@ -37,6 +41,15 @@ export const app =
 export const auth = getAuth(app);
 auth.languageCode = 'tr';
 export const db = getFirestore(app);
+// Yerel deneme: NEXT_PUBLIC_FIREBASE_EMULATOR=9099 (Auth emülatörünün portu)
+// verilirse canlı hesaplara ve verilere dokunulmaz.
+const emulator = process.env.NEXT_PUBLIC_FIREBASE_EMULATOR;
+if (emulator) {
+  connectAuthEmulator(auth, `http://127.0.0.1:${emulator}`, {
+    disableWarnings: true,
+  });
+  connectFirestoreEmulator(db, '127.0.0.1', 8085);
+}
 let appCheckStarted = false;
 export function initAppCheck() {
   if (typeof window === 'undefined' || appCheckStarted) return;
@@ -54,12 +67,13 @@ export function initAppCheck() {
     }
   }
 }
-export interface RotaUser {
-  id: string;
-  name: string;
-  email: string;
-  anonymous: boolean;
-}
+export type RotaUser = DeviceUser;
+const describe = (user: User): RotaUser => ({
+  id: user.uid,
+  name: user.displayName || '',
+  email: user.email || '',
+  anonymous: user.isAnonymous,
+});
 let signingIn: Promise<User> | undefined;
 export async function ensureUser(): Promise<User> {
   await auth.authStateReady();
@@ -89,12 +103,7 @@ export async function loadFirebase() {
   const snapshot = await getDocFromServer(ref(user.uid));
   return {
     state: decodeState(snapshot.data()),
-    user: {
-      id: user.uid,
-      name: user.displayName || '',
-      email: user.email || '',
-      anonymous: user.isAnonymous,
-    },
+    user: describe(user),
   };
 }
 export async function writeFirebase(
@@ -131,6 +140,53 @@ export async function writeFirebase(
     });
     return next;
   });
+}
+/**
+ * Cihazdaki değişiklikleri buluta yazar. Sunucu bu arada değiştiyse iki taraf
+ * birleştirilir; yazılacak bir fark yoksa belgeye dokunulmaz.
+ */
+export async function syncFirebase(
+  expectedUid: string,
+  base: State | null,
+  local: State,
+): Promise<State> {
+  if (auth.currentUser?.uid !== expectedUid)
+    throw new ActionError(409, 'Hesabın değişti.');
+  return runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(ref(expectedUid));
+    const remote = decodeState(snapshot.data());
+    // Bulut belgesi geriye gittiyse (silinmişse) eski taban karşılaştırılamaz;
+    // aksi hâlde cihazdaki her kayıt "silinmiş" sayılırdı.
+    const seen = base && remote.version >= base.version ? base : null;
+    const merged =
+      seen && remote.version === seen.version
+        ? local
+        : mergeStates(seen || emptyState(), remote, local);
+    if (snapshot.exists() && sameContent(merged, remote)) return remote;
+    const next = { ...merged, version: remote.version + 1 };
+    const payload = JSON.stringify(next);
+    if (new TextEncoder().encode(payload).length > 850000)
+      throw new ActionError(
+        413,
+        'Bulut alanın doldu. Yedek alıp eski kayıtları azaltabilirsin.',
+      );
+    transaction.set(ref(expectedUid), {
+      schemaVersion: 1,
+      version: next.version,
+      payload,
+      updatedAt: serverTimestamp(),
+    });
+    return next;
+  });
+}
+export function currentUser(): RotaUser | null {
+  const user = auth.currentUser;
+  return user ? describe(user) : null;
+}
+/** Cihazda kayıtlı oturumu bulur; yoksa yeni bir hesap açmaz. */
+export async function restoreUser(): Promise<RotaUser | null> {
+  await auth.authStateReady();
+  return currentUser();
 }
 export function watchFirebase(
   uid: string,
@@ -192,22 +248,11 @@ export function storageError(error: unknown): string {
     return 'Çok sayıda deneme yapıldı. Biraz sonra tekrar dene.';
   if (code === 'permission-denied')
     return 'Bu kayda erişim iznin yok. Hesabını ve bağlantını kontrol et.';
+  if (code === 'auth/operation-not-allowed')
+    return 'Bu giriş yöntemi kapalı. Kayıtların bu cihazda duruyor.';
   if (code === 'unavailable' || code === 'auth/network-request-failed')
     return 'Bağlantı kurulamadı. Verilerin değiştirilmedi; tekrar deneyebilirsin.';
   return error instanceof Error
     ? error.message
     : 'İşlem tamamlanamadı. Tekrar deneyebilirsin.';
-}
-export function legacyState(): State | null {
-  const raw = localStorage.getItem('dailyrota_local_state');
-  if (!raw) return null;
-  try {
-    const state = JSON.parse(raw);
-    validateImport(state);
-    return state;
-  } catch {
-    throw new Error(
-      'Eski tarayıcı yedeğin okunamadı. Veri silinmedi; Profil’den ham yedeği indirebilirsin.',
-    );
-  }
 }

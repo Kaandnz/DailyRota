@@ -10,6 +10,8 @@ export interface ActionRequest {
   confirmed?: boolean;
   source?: 'manual' | 'assistant';
   summary?: string;
+  /** Yalnızca bu işlem hâlâ en sondaysa geri al. */
+  activityId?: string;
 }
 export class ActionError extends Error {
   constructor(
@@ -25,7 +27,7 @@ export function performAction(state: State, input: ActionRequest): State {
       409,
       'Veriler başka bir sekmede değişti. Güncel listeyi kontrol edip tekrar dene.',
     );
-  if (input.type === 'undo') return undo(state);
+  if (input.type === 'undo') return undo(state, input.activityId);
   if (input.type === 'demo') {
     if (state.items.length)
       throw new ActionError(

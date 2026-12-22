@@ -20,6 +20,12 @@ export interface LlmResponseResult {
   modelUsed: string;
 }
 
+/** İstemciden gelen model adı yalnızca ad olabilir; yol veya sorgu taşıyamaz. */
+const safeModel = (model: unknown): string | undefined =>
+  typeof model === 'string' && /^[\w.:/-]{1,100}$/.test(model) && !model.includes('..')
+    ? model
+    : undefined;
+
 interface ResolvedProviderConfig {
   name: string;
   endpoint: string;
@@ -28,18 +34,20 @@ interface ResolvedProviderConfig {
   isGemini: boolean;
 }
 
+/** Adresler sabittir: istemcinin gönderdiği adrese sunucu anahtarı yollanmaz. */
 function resolveProviderConfig(
-  entry: LlmChainEntry,
+  requested: LlmChainEntry,
   secrets: Record<string, string | undefined>,
 ): ResolvedProviderConfig | null {
-  const p = entry.provider.toLowerCase();
+  const p = String(requested?.provider || '').toLowerCase();
+  const entry = { model: safeModel(requested?.model) };
 
   if (p === 'groq') {
     const key = secrets.GROQ_API_KEY || process.env.GROQ_API_KEY;
     if (!key) return null;
     return {
       name: 'Groq',
-      endpoint: entry.endpoint || 'https://api.groq.com/openai/v1/chat/completions',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
       model: entry.model || 'llama-3.3-70b-versatile',
       apiKey: key,
       isGemini: false,
@@ -51,7 +59,7 @@ function resolveProviderConfig(
     if (!key) return null;
     return {
       name: 'OpenAI',
-      endpoint: entry.endpoint || 'https://api.openai.com/v1/chat/completions',
+      endpoint: 'https://api.openai.com/v1/chat/completions',
       model: entry.model || 'gpt-4o-mini',
       apiKey: key,
       isGemini: false,
@@ -63,7 +71,7 @@ function resolveProviderConfig(
     if (!key) return null;
     return {
       name: 'DeepSeek',
-      endpoint: entry.endpoint || 'https://api.deepseek.com/v1/chat/completions',
+      endpoint: 'https://api.deepseek.com/v1/chat/completions',
       model: entry.model || 'deepseek-chat',
       apiKey: key,
       isGemini: false,
@@ -75,7 +83,7 @@ function resolveProviderConfig(
     if (!key) return null;
     return {
       name: 'xAI (Grok)',
-      endpoint: entry.endpoint || 'https://api.x.ai/v1/chat/completions',
+      endpoint: 'https://api.x.ai/v1/chat/completions',
       model: entry.model || 'grok-2-latest',
       apiKey: key,
       isGemini: false,
@@ -87,7 +95,7 @@ function resolveProviderConfig(
     if (!key) return null;
     return {
       name: 'OpenRouter',
-      endpoint: entry.endpoint || 'https://openrouter.ai/api/v1/chat/completions',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
       model: entry.model || 'deepseek/deepseek-chat',
       apiKey: key,
       isGemini: false,
@@ -100,7 +108,6 @@ function resolveProviderConfig(
     return {
       name: 'Google Gemini',
       endpoint:
-        entry.endpoint ||
         'https://generativelanguage.googleapis.com/v1beta/models',
       model: entry.model || 'gemini-2.5-flash',
       apiKey: key,
@@ -125,8 +132,8 @@ export async function runLlmFallbackChain(
   ];
 
   const targetChain =
-    payload.preferredChain && payload.preferredChain.length > 0
-      ? payload.preferredChain
+    Array.isArray(payload.preferredChain) && payload.preferredChain.length > 0
+      ? payload.preferredChain.slice(0, 10)
       : defaultChain;
 
   const resolvedList: ResolvedProviderConfig[] = [];

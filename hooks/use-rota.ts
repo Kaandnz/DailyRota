@@ -1,139 +1,368 @@
 'use client';
-import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  emptyState,
-  type State,
-  type Operation,
-  type Plan,
-  type Context,
-  type DraftDetails,
-} from '@/lib/core/types';
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type { Context, Operation, Plan, State } from '@/lib/core/types';
 import { needsConfirmation } from '@/lib/core/engine';
 import { ActionError, type ActionRequest } from '@/lib/core/actions';
 import { parseCommand } from '@/lib/assistant/parser';
-import { normalize, parseAmount, money } from '@/lib/core/date';
 import {
-  OllamaProvider,
-  GeminiProvider,
-  ChainAssistantProvider,
-  CloudProxyAssistantProvider,
-} from '@/lib/assistant/providers';
-import {
-  loadFirebase,
-  writeFirebase,
-  watchFirebase,
-  observeAccount,
-  emailAccount,
-  logoutFirebase,
-  storageError,
-  type RotaUser,
-} from '@/lib/storage/firebase';
+  correctPurchase,
+  doneText,
+  linesTotal,
+  purchaseOperation,
+  summaryOf,
+} from '@/lib/assistant/describe';
+import { money, normalize, parseAmount } from '@/lib/core/date';
+import { RotaStore, initialSnapshot } from '@/lib/storage/store';
 import { registerRotaTools, type ModelContext } from '@/lib/assistant/webmcp';
-import { toast } from '@/components/ui/toast';
+import { notify } from '@/components/ui/toast';
 
 export interface Pending {
   title: string;
-  operations?: Operation[];
-  payload?: Omit<ActionRequest, 'version'>;
+  operations: Operation[];
   version: number;
   source: 'manual' | 'assistant';
-  draftDetails?: DraftDetails;
 }
-const emptyUser: RotaUser = { id: '', name: '', email: '', anonymous: true };
+export interface Message {
+  id: string;
+  from: 'you' | 'rota';
+  text: string;
+  /** Bu yanıtla kaydedilen işlem; yanındaki "Geri al" bunu hedefler. */
+  activityId?: string;
+}
+
+let store: RotaStore | undefined;
+const getStore = () =>
+  (store ??= new RotaStore(() => import('@/lib/storage/firebase')));
+const subscribe = (listener: () => void) => getStore().subscribe(listener);
+const snapshot = () => getStore().getSnapshot();
+const serverSnapshot = () => initialSnapshot;
+
+const messageOf = (error: unknown) =>
+  error instanceof Error
+    ? error.message
+    : 'İşlem tamamlanamadı. Tekrar deneyebilirsin.';
+
+/** Seçili sağlayıcı yanıt veremezse komut yerleşik motorla yorumlanır. */
+async function interpret(
+  text: string,
+  state: State,
+  context: Context,
+): Promise<{ plan: Plan; preview: boolean; note?: string }> {
+  const provider = state.settings.aiProvider;
+  const rules = () => parseCommand(text, state, context);
+  if (provider === 'rules') return { plan: rules(), preview: false };
+  try {
+    const providers = await import('@/lib/assistant/providers');
+    const instance =
+      provider === 'gemini'
+        ? new providers.GeminiProvider()
+        : provider === 'ollama'
+          ? new providers.OllamaProvider()
+          : provider === 'cloud_proxy'
+            ? new providers.CloudProxyAssistantProvider()
+            : new providers.ChainAssistantProvider();
+    return {
+      plan: await instance.interpret(text, state, context),
+      preview: true,
+    };
+  } catch (error) {
+    const plan = rules();
+    if (!plan.recognized) throw error;
+    return {
+      plan,
+      preview: false,
+      note: `Seçtiğin model yanıt vermedi, yerleşik motor yorumladı. (${messageOf(error)})`,
+    };
+  }
+}
+
 export function useRota() {
-  const [state, setState] = useState<State>(emptyState);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const view = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   const [busy, setBusy] = useState(false);
   const [pending, setPendingState] = useState<Pending | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
   const pendingRef = useRef<Pending | null>(null);
+  const context = useRef<Context>({});
+  const working = useRef(false);
+
   const setPending = useCallback((next: Pending | null) => {
     pendingRef.current = next;
     setPendingState(next);
   }, []);
-  const [reply, setReply] = useState('');
-  const [user, setUser] = useState<RotaUser>(emptyUser);
-  const [context, setContext] = useState<Context>({});
-  const [lastCommand, setLastCommand] = useState('');
-  const gate = useRef(false);
-  const stateRef = useRef(state);
-  const userRef = useRef(user);
-  const generation = useRef(0);
-  const alive = useRef(true);
-  const watcher = useRef<(() => void) | undefined>(undefined);
-  const accept = useCallback((next: State) => {
-    stateRef.current = next;
-    setState(next);
+  const say = useCallback((text: string) => {
+    if (!getStore().state.settings.voiceReply || !('speechSynthesis' in window))
+      return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'tr-TR';
+    window.speechSynthesis.speak(utterance);
   }, []);
-  const clearSession = useCallback(() => {
-    generation.current++;
-    watcher.current?.();
-    watcher.current = undefined;
-    userRef.current = emptyUser;
-    setUser(emptyUser);
-    accept(emptyState());
-    setPending(null);
-    setContext({});
-    setReply('');
-    setLastCommand('');
-  }, [accept, setPending]);
-  const refresh = useCallback(async () => {
-    const request = ++generation.current;
-    try {
-      const data = await loadFirebase();
-      if (!alive.current || request !== generation.current) return;
-      if (userRef.current.id && userRef.current.id !== data.user.id) {
-        setPending(null);
-        setContext({});
-        setReply('');
-        setLastCommand('');
-      }
-      userRef.current = data.user;
-      setUser(data.user);
-      accept(data.state);
-      setError('');
-      watcher.current?.();
-      watcher.current = watchFirebase(
-        data.user.id,
-        (next) => {
-          if (!alive.current || userRef.current.id !== data.user.id) return;
-          if (next.version >= stateRef.current.version) accept(next);
-          setError('');
-        },
-        (e) => {
-          if (alive.current && userRef.current.id === data.user.id)
-            setError(storageError(e));
-        },
-      );
-    } catch (e) {
-      if (alive.current && request === generation.current)
-        setError(storageError(e));
-    } finally {
-      if (alive.current && request === generation.current) setLoading(false);
-    }
-  }, [accept, setPending]);
+  const post = useCallback(
+    (from: Message['from'], text: string, activityId?: string) =>
+      setMessages((list) =>
+        [...list, { id: crypto.randomUUID(), from, text, activityId }].slice(
+          -40,
+        ),
+      ),
+    [],
+  );
+  const answer = useCallback(
+    (text: string, activityId?: string) => {
+      post('rota', text, activityId);
+      say(text);
+    },
+    [post, say],
+  );
+
   useEffect(() => {
-    alive.current = true;
-    const unsubscribe = observeAccount((uid) => {
-      if (uid !== userRef.current.id) {
-        clearSession();
-        setLoading(true);
-        void refresh();
-      }
-    });
-    const reconnect = () => void refresh();
-    window.addEventListener('online', reconnect);
-    const cancelWatcher = () => {
-      generation.current++;
-      watcher.current?.();
-    };
+    void getStore().start();
+  }, []);
+  const uid = view.user.id;
+  useEffect(() => {
+    // Hesap değişince önceki alanın konuşması ve taslağı kalmasın.
     return () => {
-      alive.current = false;
-      cancelWatcher();
-      unsubscribe();
-      window.removeEventListener('online', reconnect);
+      context.current = {};
+      setPending(null);
+      setMessages([]);
     };
-  }, [refresh, clearSession]);
+  }, [uid, setPending]);
+
+  const undo = useCallback((activityId?: string) => {
+    try {
+      getStore().run({ type: 'undo', activityId });
+      notify('Geri alındı');
+      return true;
+    } catch (error) {
+      notify(messageOf(error), { type: 'error' });
+      return false;
+    }
+  }, []);
+  const remember = useCallback((state: State) => {
+    const newest = state.history.find((h) => !h.undone);
+    const item = state.items.find((i) => i.id === newest?.patches[0]?.id);
+    if (item)
+      context.current = {
+        ...context.current,
+        lastId: item.id,
+        ...(['stock', 'shopping'].includes(item.kind)
+          ? { lastProduct: item.title }
+          : {}),
+      };
+    return newest?.id;
+  }, []);
+
+  /** Elle yapılan işlem: anında uygulanır, bildirimdeki "Geri al" ile döner. */
+  const act = useCallback(
+    (operations: Operation[], summary: string, silent = false): boolean => {
+      if (!operations.length) return true;
+      try {
+        const before = getStore().state.history[0]?.id;
+        const next = getStore().run({
+          operations,
+          summary,
+          source: 'manual',
+          confirmed: true,
+        });
+        const id = remember(next);
+        if (!silent && id !== before) notify(summary, { undo: () => undo(id) });
+        return true;
+      } catch (error) {
+        notify(messageOf(error), { type: 'error' });
+        return false;
+      }
+    },
+    [remember, undo],
+  );
+  /** Yedek yükleme, sıfırlama ve örnek veri; önceki hâl bildirimden dönebilir. */
+  const replaceAll = useCallback(
+    (input: Omit<ActionRequest, 'version'>, title: string): boolean => {
+      const previous = getStore().state;
+      try {
+        getStore().run({ ...input, confirmed: true });
+        setPending(null);
+        notify(
+          title,
+          previous.items.length
+            ? {
+                undo: () => {
+                  getStore().restore(previous);
+                  notify('Önceki kayıtların geri geldi');
+                },
+              }
+            : {},
+        );
+        return true;
+      } catch (error) {
+        notify(messageOf(error), { type: 'error' });
+        return false;
+      }
+    },
+    [setPending],
+  );
+
+  const stage = useCallback(
+    (plan: Plan) =>
+      setPending({
+        title: plan.reply,
+        operations: plan.operations,
+        version: getStore().state.version,
+        source: 'assistant',
+      }),
+    [setPending],
+  );
+  const apply = useCallback(
+    (plan: Pick<Plan, 'operations' | 'reply'>, version?: number) => {
+      const next = getStore().run(
+        {
+          operations: plan.operations,
+          summary: summaryOf(plan.operations, getStore().state, plan.reply),
+          source: 'assistant',
+          confirmed: version !== undefined,
+        },
+        version,
+      );
+      return remember(next);
+    },
+    [remember],
+  );
+  const confirm = useCallback(() => {
+    const draft = pendingRef.current;
+    if (!draft) return false;
+    try {
+      const id = apply(
+        { operations: draft.operations, reply: draft.title },
+        draft.version,
+      );
+      setPending(null);
+      answer('Kaydedildi.', id);
+      return true;
+    } catch (error) {
+      if (error instanceof ActionError && error.status === 409) {
+        setPending({ ...draft, version: getStore().state.version });
+        answer(
+          'Kayıtların bu arada değişti. Önizlemeyi kontrol edip yeniden onayla.',
+        );
+      } else answer(messageOf(error));
+      return false;
+    }
+  }, [answer, apply, setPending]);
+  const cancelPending = useCallback(() => setPending(null), [setPending]);
+  const correctLine = useCallback(
+    (index: number, amount: number) => {
+      const draft = pendingRef.current;
+      if (!draft || amount <= 0) return;
+      const operations = correctPurchase(draft.operations, index, amount);
+      setPending({ ...draft, operations });
+    },
+    [setPending],
+  );
+  /** "Deterjan 90 TL" gibi bir düzeltme bekleyen taslağa mı ait? */
+  const correctBySpeech = useCallback(
+    (text: string): boolean => {
+      const draft = pendingRef.current;
+      const expense = purchaseOperation(draft?.operations);
+      if (!draft || !expense) return false;
+      const match = text.match(
+        /(.*?)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?\s*(?:değil|degil)[,\s]+)?(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?(?:\s*(?:olsun|yap|güncelle))?$/i,
+      );
+      const name = normalize(match?.[1].trim() || '');
+      const amount = match && parseAmount(`${match[3]} TL`);
+      const lines = expense.item.purchaseLines || [];
+      const index = lines.findIndex(
+        (l) =>
+          normalize(l.title).includes(name) ||
+          name.includes(normalize(l.title)),
+      );
+      if (!name || !amount || index < 0) return false;
+      const operations = correctPurchase(draft.operations, index, amount);
+      const total = linesTotal(purchaseOperation(operations));
+      if (total > (expense.item.amount || 0)) {
+        answer(
+          `Ürünlerin toplamı ${money(total)}, harcama ise ${money(expense.item.amount)}. Tutarı kontrol et.`,
+        );
+        return true;
+      }
+      setPending({ ...draft, operations });
+      answer(`${lines[index].title} ${money(amount)} oldu.`);
+      return true;
+    },
+    [answer, setPending],
+  );
+
+  const ask = useCallback(
+    async (input: string) => {
+      const text = input.trim();
+      if (!text || working.current || !getStore().getSnapshot().ready) return;
+      post('you', text);
+      const plain = normalize(text).replace(/[.!?]/g, '');
+      if (pendingRef.current) {
+        if (
+          ['tamam', 'onayla', 'onayliyorum', 'evet', 'kaydet'].includes(plain)
+        ) {
+          confirm();
+          return;
+        }
+        if (['iptal', 'vazgec', 'hayir'].includes(plain)) {
+          setPending(null);
+          answer('Vazgeçildi, hiçbir şey kaydedilmedi.');
+          return;
+        }
+        if (correctBySpeech(text)) return;
+        setPending(null);
+      }
+      if (['geri al', 'son islemi geri al'].includes(plain)) {
+        try {
+          getStore().run({ type: 'undo' });
+          answer('Son işlem geri alındı.');
+        } catch (error) {
+          answer(messageOf(error));
+        }
+        return;
+      }
+      working.current = true;
+      setBusy(true);
+      const state = getStore().state;
+      const owner = getStore().user.id;
+      try {
+        const { plan, preview, note } = await interpret(
+          text,
+          state,
+          context.current,
+        );
+        if (owner !== getStore().user.id) return;
+        if (note) post('rota', note);
+        context.current = plan.context;
+        if (!plan.operations.length) {
+          answer(plan.reply);
+          return;
+        }
+        if (
+          preview ||
+          plan.draftDetails ||
+          needsConfirmation(plan.operations, getStore().state)
+        ) {
+          stage(plan);
+          say('Önizlemeyi kontrol edip onayla.');
+          return;
+        }
+        const id = apply(plan);
+        answer(doneText(plan.reply), id);
+      } catch (error) {
+        answer(messageOf(error));
+      } finally {
+        working.current = false;
+        setBusy(false);
+      }
+    },
+    [answer, apply, confirm, correctBySpeech, post, say, setPending, stage],
+  );
+
   useEffect(() => {
     const registry = (document as Document & { modelContext?: ModelContext })
       .modelContext;
@@ -141,409 +370,66 @@ export function useRota() {
     const lifecycle = new AbortController();
     void registerRotaTools(
       registry,
-      () => {
-        if (!userRef.current.id)
-          throw new Error('Önce kişisel alanına bağlan.');
-        return stateRef.current;
-      },
-      (plan, version) => {
-        if (gate.current || pendingRef.current)
+      () => getStore().state,
+      (plan) => {
+        if (working.current || pendingRef.current)
           throw new Error('Önce devam eden işlemi tamamla.');
-        setReply(plan.reply);
-        if (plan.operations.length)
-          setPending({
-            title: plan.reply,
-            operations: plan.operations,
-            version,
-            source: 'assistant',
-          });
+        if (plan.operations.length) stage(plan);
+        else post('rota', plan.reply);
       },
       lifecycle.signal,
     ).catch(() => {
-      /* Optional browser API; visible controls remain available. */
+      /* İsteğe bağlı tarayıcı özelliği; ekrandaki denetimler yeterli. */
     });
     return () => lifecycle.abort();
-  }, [setPending]);
+  }, [post, stage]);
+
   const account = useCallback(
-    async (email: string, password: string, mode: 'login' | 'register') => {
-      if (gate.current) return false;
-      gate.current = true;
+    async (
+      email: string,
+      password: string,
+      mode: 'login' | 'register',
+      keep: boolean,
+    ) => {
       setBusy(true);
       try {
-        await emailAccount(email, password, mode);
-        // Linking a guest preserves its UID, so the auth observer alone is insufficient.
-        await refresh();
-        return true;
-      } catch (e) {
-        throw new Error(storageError(e));
+        await getStore().account(email, password, mode, keep);
       } finally {
-        gate.current = false;
         setBusy(false);
       }
     },
-    [refresh],
+    [],
   );
-  const logout = useCallback(async () => {
-    if (gate.current) return;
-    gate.current = true;
+  const logout = useCallback(async (force = false) => {
     setBusy(true);
     try {
-      await logoutFirebase();
-    } catch (e) {
-      toast.add({ title: storageError(e), type: 'error' });
+      return await getStore().logout(force);
     } finally {
-      gate.current = false;
       setBusy(false);
     }
   }, []);
-  const run = useCallback(
-    async (
-      payload: Omit<ActionRequest, 'version'>,
-      version = stateRef.current.version,
-    ) => {
-      if (gate.current) return false;
-      if (!userRef.current.id) {
-        toast.add({ title: 'Kayıt alanına bağlanmayı bekle.', type: 'error' });
-        return false;
-      }
-      gate.current = true;
-      setBusy(true);
-      const uid = userRef.current.id;
-      try {
-        const next = await writeFirebase({ ...payload, version }, uid);
-        if (uid !== userRef.current.id) return false;
-        if (next.version >= stateRef.current.version) accept(next);
-        setError('');
-        setPending(null);
-        const newest = next.history.find((h) => !h.undone);
-        const item = next.items.find((i) => i.id === newest?.patches[0]?.id);
-        if (item)
-          setContext((c) => ({
-            ...c,
-            lastId: item.id,
-            ...(['stock', 'shopping'].includes(item.kind)
-              ? { lastProduct: item.title }
-              : {}),
-          }));
-        toast.add({
-          title:
-            payload.type === 'undo' ? 'Son işlem geri alındı.' : 'Kaydedildi.',
-          type: 'success',
-        });
-        return true;
-      } catch (e) {
-        if (e instanceof ActionError && e.status === 409) {
-          setPending(null);
-          await refresh();
-        }
-        toast.add({ title: storageError(e), type: 'error' });
-        return false;
-      } finally {
-        gate.current = false;
-        setBusy(false);
-      }
-    },
-    [accept, refresh, setPending],
-  );
-  const act = useCallback(
-    async (
-      operations: Operation[],
-      summary = 'Kayıt güncellenecek',
-      source: 'manual' | 'assistant' = 'manual',
-      forcePreview = false,
-      draftDetails?: DraftDetails,
-    ) => {
-      if (!operations.length) return true;
-      if (gate.current || pending) return false;
-      if (needsConfirmation(operations, stateRef.current) || forcePreview) {
-        setPending({
-          title: summary,
-          operations,
-          version: stateRef.current.version,
-          source,
-          draftDetails,
-        });
-        return false;
-      }
-      return run({ operations, summary, source });
-    },
-    [run, pending, setPending],
-  );
-  const updatePendingLine = useCallback(
-    (lineTitle: string, newAmountKurus: number) => {
-      const p = pendingRef.current;
-      if (!p || !p.operations) return;
-      const expenseOp = p.operations.find(
-        (o) =>
-          o.type === 'create' &&
-          o.item.kind === 'expense' &&
-          Array.isArray(o.item.purchaseLines),
-      ) as Extract<Operation, { type: 'create' }> | undefined;
-      if (!expenseOp || !expenseOp.item.purchaseLines) return;
-      const line = expenseOp.item.purchaseLines.find(
-        (l) =>
-          normalize(l.title).includes(normalize(lineTitle)) ||
-          normalize(lineTitle).includes(normalize(l.title)),
-      );
-      if (!line) return;
-      line.amount = newAmountKurus;
-      const linesTotal = expenseOp.item.purchaseLines.reduce(
-        (sum, l) => sum + (l.amount || 0),
-        0,
-      );
-      const totalAmount = expenseOp.item.amount || 0;
-      const unallocated = Math.max(0, totalAmount - linesTotal);
-
-      const shopOp = p.operations.find(
-        (o) =>
-          o.type === 'create' &&
-          o.item.kind === 'shopping' &&
-          normalize(o.item.title) === normalize(line.title),
-      ) as Extract<Operation, { type: 'create' }> | undefined;
-      if (shopOp) shopOp.item.price = newAmountKurus;
-
-      const updatedDetails: DraftDetails = {
-        ...(p.draftDetails || { kind: 'purchase', status: 'ready' }),
-        lines: [...expenseOp.item.purchaseLines],
-        unallocatedAmount: unallocated,
-      };
-
-      let updatedTitle = `Finans: Bugüne tek alışveriş gideri: ${money(totalAmount)}\n`;
-      updatedTitle += `Ürün detayları: ${expenseOp.item.purchaseLines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
-      if (unallocated > 0) {
-        updatedTitle += `Açıklanmayan bölüm: ${money(unallocated)} — Diğer\n`;
-      }
-      updatedTitle +=
-        'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
-      updatedTitle +=
-        'Ev stoğu: Alınan ürünler güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek';
-
-      setPending({
-        ...p,
-        title: updatedTitle,
-        draftDetails: updatedDetails,
-      });
-      const replyMsg = `Taslak güncellendi: ${line.title} ${money(newAmountKurus)} olarak düzeltildi.${unallocated > 0 ? ` Açıklanmayan bölüm: ${money(unallocated)} — Diğer.` : ''}`;
-      setReply(replyMsg);
-    },
-    [setPending],
-  );
-  const say = useCallback((text: string) => {
-    if (!stateRef.current.settings.voiceReply || !('speechSynthesis' in window))
-      return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'tr-TR';
-    window.speechSynthesis.speak(utterance);
+  const retrySync = useCallback(() => {
+    void getStore().flush();
   }, []);
-  const confirm = useCallback(async () => {
-    if (!pending) return;
-    const ok = await run(
-      {
-        ...pending.payload,
-        operations: pending.operations,
-        summary: pending.title,
-        source: pending.source,
-        confirmed: true,
-      },
-      pending.version,
-    );
-    if (ok && pending.source === 'assistant') {
-      setReply('Onayladığın işlem tamamlandı.');
-      say('İşlem tamamlandı.');
-    }
-  }, [pending, run, say]);
-  const ask = useCallback(
-    async (text: string) => {
-      if (!text.trim() || gate.current || !userRef.current.id) return;
-      const normalized = normalize(text.trim()).replace(/[.!?]/g, '');
-      setLastCommand(text);
-      if (
-        ['tamam', 'onayla', 'onayliyorum', 'evet'].includes(normalized) &&
-        pending
-      ) {
-        await confirm();
-        return;
-      }
-      if (['iptal', 'vazgec', 'hayir'].includes(normalized) && pending) {
-        setPending(null);
-        setReply('İşlem iptal edildi.');
-        return;
-      }
-      if (pending) {
-        const expenseOp = pending.operations?.find(
-          (o) =>
-            o.type === 'create' &&
-            o.item.kind === 'expense' &&
-            Array.isArray(o.item.purchaseLines),
-        ) as Extract<Operation, { type: 'create' }> | undefined;
+  const clearMessages = useCallback(() => setMessages([]), []);
 
-        if (expenseOp && expenseOp.item.purchaseLines) {
-          const correctionMatch = text.match(
-            /(.*?)\s*(?:(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?\s*(?:değil|degil)[,\s]+)?(\d+(?:[.,]\d+)?)\s*(?:TL|lira|₺)?(?:\s*(?:olsun|yap|güncelle))?$/i,
-          );
-          if (correctionMatch) {
-            const rawTitle = correctionMatch[1].trim();
-            const newAmountKurus = parseAmount(`${correctionMatch[3]} TL`);
-            if (rawTitle && newAmountKurus && newAmountKurus > 0) {
-              const line = expenseOp.item.purchaseLines.find(
-                (l) =>
-                  normalize(l.title).includes(normalize(rawTitle)) ||
-                  normalize(rawTitle).includes(normalize(l.title)),
-              );
-              if (line) {
-                line.amount = newAmountKurus;
-                const newLinesTotal = expenseOp.item.purchaseLines.reduce(
-                  (sum, l) => sum + (l.amount || 0),
-                  0,
-                );
-                const expenseTotal = expenseOp.item.amount || 0;
-                if (newLinesTotal > expenseTotal) {
-                  setReply(
-                    `Satırlar toplamı (${money(newLinesTotal)}) genel harcama tutarını (${money(expenseTotal)}) aşıyor. Lütfen tutarları kontrol et.`,
-                  );
-                  return;
-                }
-                const newUnallocated = expenseTotal - newLinesTotal;
-
-                const shopOp = pending.operations?.find(
-                  (o) =>
-                    o.type === 'create' &&
-                    o.item.kind === 'shopping' &&
-                    normalize(o.item.title) === normalize(line.title),
-                ) as Extract<Operation, { type: 'create' }> | undefined;
-                if (shopOp) shopOp.item.price = newAmountKurus;
-
-                const updatedDraftDetails: DraftDetails = {
-                  ...(pending.draftDetails || {
-                    kind: 'purchase',
-                    status: 'ready',
-                  }),
-                  lines: [...expenseOp.item.purchaseLines],
-                  unallocatedAmount: newUnallocated,
-                };
-
-                let updatedTitle = `Finans: Bugüne tek alışveriş gideri: ${money(expenseTotal)}\n`;
-                updatedTitle += `Ürün detayları: ${expenseOp.item.purchaseLines.map((l) => `${l.title} ${money(l.amount)}`).join(', ')}\n`;
-                if (newUnallocated > 0) {
-                  updatedTitle += `Açıklanmayan bölüm: ${money(newUnallocated)} — Diğer\n`;
-                }
-                updatedTitle +=
-                  'Alışveriş listesi: Eşleşen ürünler alındı işaretlenecek; bulunmayanlar alınmış olarak eklenecek\n';
-                updatedTitle +=
-                  'Ev stoğu: Alınan ürünler güncellenecek; miktar söylenmediyse “Miktar bilinmiyor” görünecek';
-
-                setPending({
-                  ...pending,
-                  title: updatedTitle,
-                  draftDetails: updatedDraftDetails,
-                });
-                const replyMsg = `Taslak güncellendi: ${line.title} ${money(newAmountKurus)} olarak düzeltildi.${newUnallocated > 0 ? ` Açıklanmayan bölüm: ${money(newUnallocated)} — Diğer.` : ''} Kaydetmek için “Tamam” diyebilirsin.`;
-                setReply(replyMsg);
-                say(replyMsg);
-                return;
-              }
-            }
-          }
-        }
-        setReply('Önce bekleyen işlemi onayla, düzelt veya iptal et.');
-        return;
-      }
-      if (['geri al', 'son islemi geri al'].includes(normalized)) {
-        if (await run({ type: 'undo' })) {
-          setReply('Son işlem geri alındı.');
-          say('Son işlem geri alındı.');
-        }
-        return;
-      }
-      gate.current = true;
-      setBusy(true);
-      const snapshot = stateRef.current;
-      const uid = userRef.current.id;
-      try {
-        const isGemini = snapshot.settings.aiProvider === 'gemini';
-        const isOllama = snapshot.settings.aiProvider === 'ollama';
-        const isCustomChain = snapshot.settings.aiProvider === 'custom_chain';
-        const isCloudProxy = snapshot.settings.aiProvider === 'cloud_proxy';
-        let plan: Plan;
-        if (isGemini) {
-          plan = await new GeminiProvider().interpret(text, snapshot, context);
-        } else if (isOllama) {
-          plan = await new OllamaProvider().interpret(text, snapshot, context);
-        } else if (isCustomChain) {
-          plan = await new ChainAssistantProvider().interpret(
-            text,
-            snapshot,
-            context,
-          );
-        } else if (isCloudProxy) {
-          plan = await new CloudProxyAssistantProvider().interpret(
-            text,
-            snapshot,
-            context,
-          );
-        } else {
-          plan = parseCommand(text, snapshot, context);
-        }
-        if (
-          uid !== userRef.current.id ||
-          snapshot.version !== stateRef.current.version
-        )
-          throw new Error(
-            'Kayıtların değişti. Komutunu güncel verilerle tekrar gönder.',
-          );
-        setContext(plan.context);
-        setReply(plan.reply);
-        gate.current = false;
-        setBusy(false);
-        if (plan.operations.length) {
-          const forcePreview = isGemini || isOllama || !!plan.draftDetails;
-          const ok = await act(
-            plan.operations,
-            plan.reply,
-            'assistant',
-            forcePreview,
-            plan.draftDetails,
-          );
-          if (ok) {
-            setReply(
-              'Kaydedildi. ' +
-                plan.reply
-                  .replace(/kaydedilecek/g, 'kaydedildi')
-                  .replace(/eklenecek/g, 'eklendi')
-                  .replace(/tamamlanacak/g, 'tamamlandı'),
-            );
-            say('İşlem tamamlandı.');
-          } else say(plan.reply);
-        } else say(plan.reply);
-      } catch (e) {
-        setReply(storageError(e));
-      } finally {
-        gate.current = false;
-        setBusy(false);
-      }
-    },
-    [act, context, pending, confirm, run, say, setPending],
-  );
   return {
-    state,
-    loading,
-    error,
+    ...view,
     busy,
     pending,
-    setPending,
-    updatePendingLine,
-    reply,
-    setReply,
-    user,
-    refresh,
+    messages,
     act,
-    run,
-    confirm,
+    undo,
+    replaceAll,
     ask,
-    lastCommand,
+    post,
+    confirm,
+    cancelPending,
+    correctLine,
     account,
     logout,
+    retrySync,
+    clearMessages,
   };
 }
 export type Rota = ReturnType<typeof useRota>;
